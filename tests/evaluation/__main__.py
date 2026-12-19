@@ -1,0 +1,292 @@
+"""Explicit live benchmark. Pytest never contacts the catalogs."""
+
+import argparse
+import csv
+import json
+import os
+import platform
+import subprocess
+from collections import Counter
+from datetime import datetime, timezone
+from importlib import import_module
+from importlib.metadata import PackageNotFoundError, version
+from math import ceil, isfinite
+from pathlib import Path
+from statistics import median
+from time import perf_counter
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+import rhinestone as rs
+
+Row = dict[str, Any]
+RASTERS = {
+    "DSM": (rs.ProviderId.JAXA_AW3D_PREVIEW, (138.5, 35.2, 138.9, 35.6)),
+    "HRLULC": (rs.ProviderId.JAXA_HRLULC_PREVIEW, (139.0, 35.0, 141.0, 37.0)),
+    "PRECIP": (rs.ProviderId.JAXA_GSMAP_PREVIEW, (135.0, 30.0, 145.0, 40.0)),
+}
+
+
+def scenarios() -> list[dict[str, str]]:
+    with (
+        Path(__file__)
+        .with_name("scenarios.csv")
+        .open(encoding="utf-8", newline="") as f
+    ):
+        return list(csv.DictReader(f))
+
+
+def queries(case: dict[str, str]) -> list[Row]:
+    if case["geometry"] in RASTERS:
+        provider, bbox = RASTERS[case["geometry"]]
+        return [{"providers": [provider.value], "bbox": bbox, "limit": 10}]
+    return [
+        {
+            "providers": [p.value],
+            "text": case["text"],
+            "area": case["area"],
+            "format": (rs.FormatPreset.PYOGRIO,),
+            "limit": 10,
+        }
+        for p in (rs.ProviderId.GEOSPATIAL_JP, rs.ProviderId.SEARCH_CKAN_JP)
+    ]
+
+
+def vector_review(
+    case: dict[str, str],
+    identifier: str | None,
+    compatible: bool,
+    bounds: list[float] | None,
+) -> bool | None:
+    if not compatible:
+        return False
+    if bounds is None:
+        return None
+    west, south, east, north = map(float, case["bbox"].split())
+    x1, y1, x2, y2 = bounds
+    if x2 < west or x1 > east or y2 < south or y1 > north:
+        return False
+    # Overlap alone cannot establish the theme or municipality.
+    if (
+        case["id"] == "park"
+        and identifier
+        in {
+            "d94a1299-e0fb-4c9a-9a9f-aac7dcb97763",
+            "bb9c7539-7c06-434f-979a-b371f6e806a4",
+        }
+        and west <= x1 <= x2 <= east
+        and south <= y1 <= y2 <= north
+    ):
+        return True
+    return None
+
+
+def inspect_content(resource: rs.Resource, query: Row, case: dict[str, str]) -> Row:
+    if "bbox" in query:
+        rasterio = import_module("rasterio")
+        ca = os.environ.get("CURL_CA_BUNDLE")
+        options = {"CURL_CA_BUNDLE": ca} if ca else {}
+        with (
+            rasterio.Env(**options),
+            cast(Any, resource.open("rasterio", runtime=rasterio)) as ds,
+        ):
+            if str(ds.crs) != "EPSG:4326":
+                raise ValueError("Unexpected raster CRS")
+            pixels = ds.read(
+                1, window=ds.window(*query["bbox"]), out_shape=(64, 64), masked=True
+            )
+            valid = int(pixels.count())
+            asset = resource.reference.parameters.get("asset_key")
+            return {
+                "asset": asset,
+                "valid_pixels": valid,
+                "review": valid > 0 and asset == case["geometry"],
+            }
+    frame: Any = resource.open("pyogrio", runtime=import_module("pyogrio"))
+    shapes = sorted(set(frame.geometry[~frame.geometry.is_empty].geom_type.dropna()))
+    compatible = any(
+        s.removeprefix("Multi") in case["geometry"].split("|") for s in shapes
+    )
+    bounds: list[float] | None = None
+    if frame.crs and shapes:
+        box: list[float] = frame.to_crs(4326).total_bounds.tolist()
+        if all(isfinite(v) for v in box):
+            bounds = box
+    return {
+        "rows": len(frame),
+        "geometry": shapes,
+        "columns": list(frame.columns),
+        "bounds_wgs84": bounds,
+        "review": vector_review(
+            case, resource.provenance.resource_identifier, compatible, bounds
+        ),
+    }
+
+
+def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
+    run: Row = {
+        "case": case,
+        "query": query,
+        "provider": query["providers"][0],
+        "results": [],
+    }
+    start = perf_counter()
+    try:
+        results = rs.search(**query)
+    except Exception as exc:
+        run.update(status="search_error", error=type(exc).__name__)
+        return run
+    finally:
+        run["seconds"] = perf_counter() - start
+    run["diagnostics"] = [
+        {
+            "reason": d.reason,
+            "failure": d.failure_type,
+            "skipped": sorted(d.skipped_conditions),
+        }
+        for d in results.diagnostics
+    ]
+    run["status"] = next(
+        (
+            d.reason
+            for d in results.diagnostics
+            if d.reason
+            in {"provider_failure", "area_resolution_failed", "missing_required"}
+        ),
+        "ok" if results else "empty",
+    )
+    for rank, r in enumerate(results, 1):
+        url = urlsplit(r.uri)
+        item: Row = {
+            "rank": rank,
+            "title": r.metadata.title,
+            "format": r.format,
+            "host": url.hostname,
+            "dataset": r.provenance.dataset_identifier,
+            "resource": r.provenance.resource_identifier,
+            "path": url.path,
+            "read": "skipped",
+            "review": None,
+        }
+        run["results"].append(item)
+        if url.scheme != "https" or url.hostname not in hosts:
+            continue
+        started = perf_counter()
+        try:
+            item.update(inspect_content(r, query, case))
+            item["read"] = "ok"
+        except Exception as exc:
+            item.update(
+                read="environment" if isinstance(exc, ImportError) else "error",
+                error=type(exc).__name__,
+                cause=type(exc.__cause__).__name__,
+            )
+        item["read_seconds"] = perf_counter() - started
+    return run
+
+
+def summary(runs: list[Row]) -> Row:
+    if any(
+        i["review"] is not None and (type(i["review"]) is not bool or i["read"] != "ok")
+        for r in runs
+        for i in r["results"]
+    ):
+        raise ValueError(
+            "Only successfully read candidates can be judged with true/false"
+        )
+    times = sorted(r["seconds"] for r in runs if r["status"] in ("ok", "empty"))
+    items: list[Row] = [i for r in runs for i in r["results"]]
+    hits = misses = 0
+    for r in runs:
+        top: list[Row] = r["results"][:10]
+        if any(i["review"] is True for i in top):
+            hits += 1
+        elif r["status"] in ("ok", "empty") and all(i["review"] is False for i in top):
+            misses += 1
+    return {
+        "search": Counter(r["status"] for r in runs),
+        "median_s": median(times) if times else None,
+        "p95_s": times[ceil(0.95 * len(times)) - 1] if times else None,
+        "hit_at_10": {
+            "hit": hits,
+            "miss": misses,
+            "unknown": len(runs) - hits - misses,
+        },
+        "returned": len(items),
+        "read": Counter(i["read"] for i in items),
+        "matched": sum(i["review"] is True for i in items),
+        "rejected": sum(i["review"] is False for i in items),
+        "unjudged": sum(i["review"] is None for i in items),
+        "formats": {
+            fmt: Counter(i["read"] for i in items if (i["format"] or "unknown") == fmt)
+            for fmt in sorted({i["format"] or "unknown" for i in items})
+        },
+    }
+
+
+def environment() -> Row:
+    versions: Row = {}
+    for name in ("rhinestone", "pyogrio", "geopandas", "rasterio"):
+        try:
+            versions[name] = version(name)
+        except PackageNotFoundError:
+            versions[name] = None
+    return {
+        "utc": datetime.now(timezone.utc).isoformat(),
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "packages": versions,
+        "commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], text=True
+        ).strip(),
+    }
+
+
+def main() -> None:
+    cases = scenarios()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--case", action="append", choices=[c["id"] for c in cases])
+    parser.add_argument(
+        "--host",
+        action="append",
+        default=[],
+        help="Read HTTPS results from this host (repeatable)",
+    )
+    parser.add_argument(
+        "--score",
+        action="store_true",
+        help="Summarize existing JSONL without network access",
+    )
+    args = parser.parse_args()
+    runs: list[Row] = []
+    if args.score:
+        with args.report.open(encoding="utf-8") as f:
+            runs = [json.loads(line) for line in f]
+    else:
+        env = environment()
+        with args.report.open("x", encoding="utf-8") as f:
+            for case in cases:
+                if args.case and case["id"] not in args.case:
+                    continue
+                for query in queries(case):
+                    run = evaluate(case, query, args.host)
+                    run.update(environment=env, hosts=args.host)
+                    print(
+                        json.dumps(run, ensure_ascii=False, allow_nan=False),
+                        file=f,
+                        flush=True,
+                    )
+                    runs.append(run)
+    for provider in sorted({r["provider"] for r in runs}):
+        print(
+            provider,
+            json.dumps(
+                summary([r for r in runs if r["provider"] == provider]),
+                ensure_ascii=False,
+            ),
+        )
+
+
+if __name__ == "__main__":
+    main()
