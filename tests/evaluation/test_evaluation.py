@@ -8,6 +8,7 @@ from zipfile import ZipFile
 import pytest
 
 import rhinestone as rs
+from rhinestone.errors import ResourceAccessError
 from rhinestone.models import SearchDiagnostic, SearchQuery
 
 from .__main__ import RASTERS, Row, evaluate, queries, scenarios, summary, vector_review
@@ -97,7 +98,7 @@ def test_explicit_layer(tmp_path: Path, archive: bool) -> None:
             crs=4326,
         )
         runtime.write_dataframe(frame, str(path), layer=layer)
-    options: Row = {"layer": "urban"}
+    options: Row = {"encoding": "UTF-8"}
     uri = str(path)
     if archive:
         uri = str(tmp_path / "parks.zip")
@@ -107,13 +108,18 @@ def test_explicit_layer(tmp_path: Path, archive: bool) -> None:
     direct = f"/vsizip/{uri}/{path.name}" if archive else uri
     expected = runtime.read_dataframe(direct, layer="urban")
     assert expected["kind"].tolist() == ["urban"] * 10
-    plan = rs.AccessPlan(kind="file", uri=uri, format="gpkg", options=options)
-    actual: Any = rs.configure(catalog=rs.Catalog(())).open(
-        plan, "pyogrio", runtime=runtime
-    )
-    if actual["kind"].tolist() == ["sports"] * 5:
-        pytest.xfail("#304: explicit urban layer ignored; first layer returned")
-    assert actual.equals(expected)
+    app = rs.configure(catalog=rs.Catalog(()))
+
+    def read(**selection: str) -> Any:
+        plan = rs.AccessPlan(
+            kind="file", uri=uri, format="gpkg", options={**options, **selection}
+        )
+        return app.open(plan, "pyogrio", runtime=runtime)
+
+    assert read(layer="urban").equals(expected)
+    assert read()["kind"].tolist() == ["sports"] * 5
+    with pytest.raises(ResourceAccessError):
+        read(layer="missing")
 
 
 def test_cannot_score_unread_candidate_as_hit() -> None:

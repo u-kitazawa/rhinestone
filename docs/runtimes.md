@@ -117,7 +117,9 @@ app = configure()
 frame = app.open(resource, "pyogrio", runtime=pyogrio)
 ```
 
-Rhinestone は URI と Provider が確定した `format` / `encoding` だけを使い、URI suffix や
+複数レイヤーがある場合、AccessPlan の `options` に `layer="urban"` のようにレイヤー名を指定すると、
+`encoding` と併せて pyogrio に渡されます。存在しない名前を指定すると `ResourceAccessError` になります。
+未指定の場合は pyogrio の既定動作に従います。Rhinestone は URI suffix や
 archive 内容から形式・memberを推測しません。明示された ZIP AccessPlan は GDAL VSI URIに
 変換するため、ZIP Shapefileも同じ `resource.open("pyogrio", runtime=pyogrio)` で読めます。GeoDataFrame
 以外への変換、空間演算は行いません。選択できても環境の pyogrio/GDAL が read driver を持たない場合や

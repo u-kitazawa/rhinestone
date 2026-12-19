@@ -6,8 +6,10 @@
 
 Rhinestone の representation registry で `vector` と明示された Shapefile、GeoJSON、
 GeoPackage、FlatGeobuf、GML、KML、CityGML に対応します。runtime は
-`read_dataframe(uri, **options)` を提供する必要があります。確定済みの `encoding` は
-option として渡されます。`kind="file"`かつ`options["archive"]="zip"`の
+`read_dataframe(uri, **options)` を提供する必要があります。`AccessPlan.options` の `layer` と `encoding` を
+キーワード引数として渡します。`layer` は空白だけではない文字列で指定します。
+未指定の場合は pyogrio の既定動作に従い、存在しないレイヤー名を指定すると
+`ResourceAccessError` になります。`kind="file"`かつ`options["archive"]="zip"`の
 AccessPlanはGDAL VSI URIに変換するため、
 ZIP Shapefile も通常どおり `resource.open("pyogrio", runtime=pyogrio)` で読み込めます。remote ZIP は
 `/vsizip//vsicurl/` を使用し、明示された `entry_point` があればその member を指定します。

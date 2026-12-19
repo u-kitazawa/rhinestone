@@ -217,6 +217,39 @@ def test_pyogrio_receives_explicit_encoding() -> None:
     assert runtime.calls == [("/data/rivers.shp", {"encoding": "cp932"})]
 
 
+@pytest.mark.parametrize("layer", [None, "", " ", False])
+def test_pyogrio_rejects_invalid_layer_before_reading(layer: object) -> None:
+    plan = AccessPlan(
+        kind="file", uri="/data/parks.gpkg", format="gpkg", options={"layer": layer}
+    )
+    runtime = FakePyogrio()
+    with pytest.raises(ResourceAccessError, match="layer"):
+        PyogrioAdapter().open(plan, runtime)
+    assert runtime.calls == []
+
+
+def test_pyogrio_forwards_layer_and_encoding_for_zip_member() -> None:
+    plan = AccessPlan(
+        kind="file",
+        uri="/data/parks.zip",
+        format="gpkg",
+        options={
+            "archive": "zip",
+            "entry_point": "nested/parks.gpkg",
+            "layer": "urban",
+            "encoding": "UTF-8",
+        },
+    )
+    runtime = FakePyogrio()
+    PyogrioAdapter().open(plan, runtime)
+    assert runtime.calls == [
+        (
+            "/vsizip//data/parks.zip/nested/parks.gpkg",
+            {"layer": "urban", "encoding": "UTF-8"},
+        )
+    ]
+
+
 def test_pyogrio_translates_selected_remote_zip_shapefile() -> None:
     """ZIPとmemberが確定したResourceをpyogrioへそのまま開ける形で渡す。"""
     resource = make_resource(
