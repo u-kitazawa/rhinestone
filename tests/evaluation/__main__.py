@@ -258,6 +258,11 @@ def main() -> None:
         action="store_true",
         help="Summarize existing JSONL without network access",
     )
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        help="Omit paths, titles and column names from shared reports",
+    )
     args = parser.parse_args()
     runs: list[Row] = []
     if args.score:
@@ -272,6 +277,10 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(environment=env, hosts=args.host)
+                    if args.public:
+                        for item in run["results"]:
+                            for key in ("path", "title", "columns"):
+                                item.pop(key, None)
                     print(
                         json.dumps(run, ensure_ascii=False, allow_nan=False),
                         file=f,

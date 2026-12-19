@@ -155,3 +155,32 @@ def test_search_only_never_opens_results(monkeypatch: pytest.MonkeyPatch) -> Non
     run = evaluate(case, queries(case)[0], ["other.example.org"])
     assert run["results"][0]["read"] == "skipped"
     assert "private" not in str(run)
+
+
+def test_weekly_comparison(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    from .__main__ import main
+    from .compare import read, render
+
+    path = tmp_path / "report.jsonl"
+
+    def search(**kwargs: Any) -> rs.SearchResults:
+        return rs.SearchResults({})
+
+    monkeypatch.setattr(rs, "search", search)
+    monkeypatch.setattr(sys, "argv", ["evaluation", str(path), "--public"])
+    main()
+    runs = read(path)
+    assert len(runs) == 57
+    assert "前回の記録がない" in render(runs, [])
+    for run in runs:
+        run["seconds"] = 2
+    old = [dict(run, seconds=3) for run in runs]
+    old[0]["status"] = "provider_failure"
+    delta = render(runs, old)
+    assert "| 中央値(s) | 2.00 (-1.00)" in delta
+    assert "| 正常0件 | 57 (+1)" in delta
+    assert "| 検索障害等 | 0 (-1)" in delta
+    old[0]["hosts"] = ["another.example"]
+    assert "比較を省略" in render(runs, old)
