@@ -1,0 +1,78 @@
+name: Real data evaluation
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 19 * * 6" # Sunday 04:17 JST
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: evaluation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      UV_PYTHON: "3.12"
+      CURL_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+      GDAL_HTTP_CAINFO: /etc/ssl/certs/ca-certificates.crt
+      GDAL_CURL_CA_BUNDLE: /etc/ssl/certs/ca-certificates.crt
+      GDAL_HTTP_TIMEOUT: "30"
+      GDAL_HTTP_CONNECTTIMEOUT: "10"
+      GDAL_DISABLE_READDIR_ON_OPEN: EMPTY_DIR
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install evaluation runtimes
+        run: |
+          uv sync --dev --locked
+          uv pip install pyogrio==0.13.0 geopandas==1.2.1 rasterio==1.5.2
+      - name: Check explicit layer selection with native drivers
+        run: |
+          .venv/bin/python -c "import geopandas, pyogrio, rasterio"
+          .venv/bin/python -m pytest tests/evaluation --no-cov -rx
+      - name: Run all 57 searches and read trusted distributions
+        timeout-minutes: 120
+        run: |
+          mkdir -p results
+          .venv/bin/python -m tests.evaluation results/report.jsonl --public \
+            --host nasu-ckan.s3.amazonaws.com \
+            --host s3.ap-northeast-1.wasabisys.com
+      - name: Find previous successful run on this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/evaluation.yml/runs" \
+            -f branch="$GITHUB_REF_NAME" -f status=success -F per_page=100 \
+            --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER)] | max_by(.run_number) | .id // empty")
+          if [[ -n "$previous" ]]; then
+            if gh run download "$previous" -n evaluation -D downloaded && [[ -s downloaded/report.jsonl ]]; then
+              mv downloaded previous
+              echo "Previous run: [$previous]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Previous artifact unavailable. Publishing current values only."
+            fi
+          fi
+      - name: Compare measurements
+        shell: bash
+        run: |
+          .venv/bin/python -m tests.evaluation.compare results/report.jsonl previous/report.jsonl | tee results/summary.md
+          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evaluation
+          path: results/
+          retention-days: 30
+          overwrite: true

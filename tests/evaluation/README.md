@@ -1,0 +1,43 @@
+# 実データの評価テスト
+
+[シナリオ表](scenarios.csv)の30件を固定して比較する。配布物の存在や現行実装の対応は前提にしない。
+
+- ベクター27件は地域、検索語、期待する内容、許容する代替、地物の種類を指定する。G空間情報センターとsearch.ckan.jpでそれぞれ上位10配布物を調べる。PYOGRIO形式に限定する。
+- ラスター3件は組み込みJAXAプレビューで富士山周辺の標高、関東周辺の土地被覆、日本周辺の降水量を調べる。地域は経緯度範囲で指定する。製品を固定しており自由語検索とは別に集計する。
+- 以上の57検索は提供元ごとに独立して実行する。提供元間の順位は比較しない。
+- 別途、合成データでGeoPackageとZIP内のGeoPackageに対するレイヤー指定を検査する。
+
+## 実行
+
+リポジトリのルートから実行する。通常のCIは外部サービスに接続しない。任意のGIS依存がない場合はレイヤー検査だけスキップする。
+
+```sh
+uv run pytest tests/evaluation --no-cov
+uv run --with pyogrio --with geopandas pytest tests/evaluation --no-cov -rx
+uv run python -m tests.evaluation /tmp/search.jsonl
+uv run --with geopandas --with pyogrio python -m tests.evaluation /tmp/parks.jsonl --case park --host nasu-ckan.s3.amazonaws.com
+uv run --with rasterio python -m tests.evaluation /tmp/terrain.jsonl --case elevation --host s3.ap-northeast-1.wasabisys.com
+uv run python -m tests.evaluation /tmp/parks.jsonl --score
+```
+
+検索だけを先に実行し、配布元、容量、利用条件を確認する。読み込みは信頼するHTTPSの初期ホスト名を `--host` で列挙した場合のみ行う。リダイレクト等はGDALに従う。ベクターは全件、ラスターは64×64の縮小読み込みで、通信量の上限は保証しない。必要なら管理されたCAファイルを `CURL_CA_BUNDLE` に指定する。
+`--case` と `--host` は繰り返せる。結果は新規ファイルに検索ごとに1行追記する。定期実行には日時を含む別名を用いる。中断時は行数と対象を確認する。比較にはクリーンなコミット、同じ環境・条件・判定基準を使う。
+
+## 採点
+
+- `status` で正常0件、提供元の障害、検索例外を区別する。中央値と最近順位法のp95は正常0件を含む正常検索のみ。診断の条件省略も確認する。
+- `read` は未実行、環境の依存不足、エラー、成功を分ける。取得とデコードはRuntime内で一体のため合計時間を測る。エラー型だけで障害の責任を断定しない。
+- `review` は一致が true、不一致が false、未判定が null。ベクターは空・地物種別違い・期待範囲と交差しないものを除外する。地域の矩形は[行政区域スナップショット](../../src/rhinestone/adapters/knowledge/japan_administrative_areas.json)（国土数値情報、共同通信社加工）から固定した。矩形の重なりだけでは正解にしない。既知の那須塩原市「公園 都市整備」の2配布IDは範囲内なら一致。ラスターは対象assetと有効画素の存在を検査し、画素値の科学的精度は評価しない。
+- 未判定のベクターは元の記録を複製し、配布IDで実物を確認する。対象地域の地物と必要な属性が期待内容または許容代替を満たす場合のみ true、明確な対象外は false にして根拠を `note` に残す。例として横浜市の河川は河川中心線・河道面を認め、水門の点や道路中心線を除く。未読・不明は null のままにする。`--score` は再通信せず集計する。
+- 上位10件に一致があれば hit、正常0件または全件不一致なら miss、その他は unknown。未判定を除外して精度を水増ししない。判定完了後に hit / (hit + miss)、matched / returned を比較する。
+- レイヤー検査は直接指定と比較し、既知の誤選択（urban 10件の代わりにsports 5件）だけを [#304](https://github.com/u-kitazawa/rhinestone/issues/304) の既知不具合として xfail にする。
+
+## GitHub Actionsでの定期評価
+
+[Real data evaluation](../../.github/workflows/evaluation.yml) は毎週日曜04:17（日本時間）にデフォルトブランチで起動する。手動で実行する場合は Actions → Real data evaluation → Run workflow でブランチを選ぶ。通常のpush・PRでは起動しない。
+
+ネイティブドライバーでレイヤー検査を行った後、全57検索を実行する。読み込み対象は那須塩原市とJAXAの上記2ホストに限定する。他の配布元の結果は未読として記録する。検索のステップは120分で打ち切る。提供元のエラーや個々の読込失敗は評価結果に含め、ワークフローの成功は測定処理の完了を示す。
+
+実行画面のSummaryに全体・提供元別の数値を表示する。同一ブランチの前回成功時とシナリオ・検索条件・対象ホストが一致すれば差分も表示する。初回や前回の成果物が期限切れの場合は今回の値のみ。再実行時はその実行番号より前の成功分を参照する。
+
+Artifact `evaluation` は30日保存する。通常は `summary.md` と `report.jsonl` を含み、中断時は書き込み済みの結果を可能な範囲で保存する。共有用の `--public` はパス、タイトル、列名を省く。配布ID、ホスト、検索条件、読み込み結果は残る。
