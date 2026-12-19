@@ -1,6 +1,8 @@
 name: Real data evaluation
 
 on:
+  push:
+    branches: [test/evaluation-coverage]
   workflow_dispatch:
   schedule:
     - cron: "17 19 * * 6" # Sunday 04:17 JST
@@ -38,6 +40,11 @@ jobs:
         run: |
           uv sync --dev --locked
           uv pip install pyogrio==0.13.0 geopandas==1.2.1 rasterio==1.5.2
+      - name: Inspect formatting and type diagnostics
+        continue-on-error: true
+        run: |
+          uv run ruff format --diff tests/evaluation || true
+          uv run pyright tests/evaluation
       - name: Check explicit layer selection with native drivers
         run: |
           .venv/bin/python -c "import geopandas, pyogrio, rasterio"

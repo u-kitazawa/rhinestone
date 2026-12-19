@@ -1,8 +1,8 @@
 """Offline checks for the distribution audit."""
 
 from typing import Any
-from urllib.parse import urlsplit
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 
