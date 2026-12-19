@@ -9,10 +9,7 @@ from .__main__ import Row, queries, scenarios, summary
 
 def signature(runs: list[Row]) -> str:
     return json.dumps(
-        [
-            [r["case"], r["query"], sorted(r["hosts"]), r.get("policy")]
-            for r in runs
-        ],
+        [[r["case"], r["query"], sorted(r["hosts"]), r.get("policy")] for r in runs],
         sort_keys=True,
     )
 

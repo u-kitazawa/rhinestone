@@ -12,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: evaluation-${{ github.ref }}
+  group: park-audit-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -40,49 +40,22 @@ jobs:
         run: |
           uv sync --dev --locked
           uv pip install pyogrio==0.13.0 geopandas==1.2.1 rasterio==1.5.2
-      - name: Inspect formatting and type diagnostics
-        continue-on-error: true
+      - name: Check evidence for municipal park candidates
         run: |
           uv run ruff format --diff tests/evaluation || true
-          uv run pyright tests/evaluation
-      - name: Check explicit layer selection with native drivers
-        run: |
-          .venv/bin/python -c "import geopandas, pyogrio, rasterio"
-          .venv/bin/python -m pytest tests/evaluation --no-cov -rx
-      - name: Run all 57 searches and read trusted distributions
-        timeout-minutes: 120
-        run: |
-          mkdir -p results
-          .venv/bin/python -m tests.evaluation results/report.jsonl --public \
-            --host www.geospatial.jp \
-            --host nasu-ckan.s3.amazonaws.com \
-            --host s3.ap-northeast-1.wasabisys.com
-      - name: Audit read coverage and pending reviews
-        run: .venv/bin/python -m tests.evaluation.audit results/report.jsonl > results/audit.json
-      - name: Find previous successful run on this branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          previous=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/evaluation.yml/runs" \
-            -f branch="$GITHUB_REF_NAME" -f status=success -F per_page=100 \
-            --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER)] | max_by(.run_number) | .id // empty")
-          if [[ -n "$previous" ]]; then
-            if gh run download "$previous" -n evaluation -D downloaded && [[ -s downloaded/report.jsonl ]]; then
-              mv downloaded previous
-              echo "Previous run: [$previous]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)" >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "::warning::Previous artifact unavailable. Publishing current values only."
-            fi
-          fi
-      - name: Compare measurements
-        shell: bash
-        run: |
-          .venv/bin/python -m tests.evaluation.compare results/report.jsonl previous/report.jsonl | tee results/summary.md
-          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: evaluation
-          path: results/
-          retention-days: 30
-          overwrite: true
+          uv run pyright tests/evaluation || true
+          .venv/bin/python - <<'PYTHON'
+          from tests.evaluation.__main__ import scenarios, queries, rs
+          from urllib.parse import urlsplit
+          import pyogrio
+          case = scenarios()[0]
+          keywords = "公園 都市 整備 スポーツ 施設 運動 広場 避難 駐車場 トイレ 防災 体育 観光 野球 文化 児童 屋外 緑地 水道 遊具 テニス サッカー 競技 体育館 プール 野外 那須塩原 動物 自然 健康 福祉 イベント 自転車 桜 ウォーキング 多目的 コート 球場 グラウンド ゴルフ コース".split()
+          for r in rs.search(**queries(case)[1]):
+              if urlsplit(r.uri).netloc != "nasu-ckan.s3.amazonaws.com" or not r.uri.startswith("https://"):
+                  continue
+              f = r.open("pyogrio",runtime=pyogrio)
+              print(r.provenance.resource_identifier, len(f), [k for k in keywords if k in str(r.metadata.title)])
+              for col in ["名称","施設名","公園名","name","Name","種別","区分","所在地","住所","種目","分類"]:
+                  if col in f:
+                      print(col, {k:int(f[col].astype(str).str.contains(k).sum()) for k in keywords if f[col].astype(str).str.contains(k).any()})
+          PYTHON

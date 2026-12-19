@@ -333,7 +333,9 @@ def main() -> None:
                     continue
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
-                    run.update(environment=env, hosts=args.host, policy="geojson-parks-v1")
+                    run.update(
+                        environment=env, hosts=args.host, policy="geojson-parks-v1"
+                    )
                     if args.public:
                         for item in run["results"]:
                             for key in ("path", "title", "columns"):
