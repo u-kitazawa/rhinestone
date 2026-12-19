@@ -47,6 +47,11 @@ class PyogrioAdapter(RuntimeAdapter):
     ) -> Any:
         """Read the selected vector AccessPlan with ``runtime.read_dataframe``."""
         options: dict[str, Any] = {}
+        if "layer" in plan.options:
+            layer = plan.options["layer"]
+            if not isinstance(layer, str) or not layer.strip():
+                raise ResourceAccessError("pyogrio requires a non-empty layer name")
+            options["layer"] = layer
         encoding = plan.options.get("encoding")
         if isinstance(encoding, str):
             options["encoding"] = encoding

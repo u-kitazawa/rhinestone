@@ -30,7 +30,7 @@ uv run python -m tests.evaluation /tmp/parks.jsonl --score
 - `review` は一致が true、不一致が false、未判定が null。ベクターは空・地物種別違い・期待範囲と交差しないものを除外する。地域の矩形は[行政区域スナップショット](../../src/rhinestone/adapters/knowledge/japan_administrative_areas.json)（国土数値情報、共同通信社加工）から固定した。矩形の重なりだけでは正解にしない。既知の那須塩原市「公園 都市整備」の2配布IDは範囲内なら一致。ラスターは対象assetと有効画素の存在を検査し、画素値の科学的精度は評価しない。
 - 未判定のベクターは元の記録を複製し、配布IDで実物を確認する。対象地域の地物と必要な属性が期待内容または許容代替を満たす場合のみ true、明確な対象外は false にして根拠を `note` に残す。例として横浜市の河川は河川中心線・河道面を認め、水門の点や道路中心線を除く。未読・不明は null のままにする。`--score` は再通信せず集計する。
 - 上位10件に一致があれば hit、正常0件または全件不一致なら miss、その他は unknown。未判定を除外して精度を水増ししない。判定完了後に hit / (hit + miss)、matched / returned を比較する。
-- レイヤー検査は直接指定と比較し、既知の誤選択（urban 10件の代わりにsports 5件）だけを [#304](https://github.com/u-kitazawa/rhinestone/issues/304) の既知不具合として xfail にする。
+- レイヤー検査は GeoPackage と ZIP 内の GeoPackage で urban 10件の属性・形状を直接読み込みと比較する。未指定時は sports 5件、存在しない名前ではエラーになることも確認する。
 
 ## GitHub Actionsでの定期評価
 

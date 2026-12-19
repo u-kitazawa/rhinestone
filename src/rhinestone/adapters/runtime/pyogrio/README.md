@@ -4,7 +4,7 @@
 
 - `name`: `pyogrio`、優先度: `10`
 - 対応形式: representation registry で `vector` と明示された Shapefile、GeoJSON、GeoPackage、FlatGeobuf、GML、KML、CityGML
-- 翻訳: 確定済み `encoding` を `read_dataframe()` option へ渡し、明示された ZIP
+- 翻訳: 確定済みの `layer` と `encoding` を `read_dataframe()` option へ渡し、明示された ZIP
   AccessPlan は GDAL VSI URI（remote ZIP は `/vsizip//vsicurl/`）へ変換します。
 - Runtimeの呼び出し: `read_dataframe(uri, **options)`
 
