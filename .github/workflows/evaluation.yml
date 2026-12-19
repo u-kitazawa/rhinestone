@@ -47,8 +47,11 @@ jobs:
         run: |
           mkdir -p results
           .venv/bin/python -m tests.evaluation results/report.jsonl --public \
+            --host www.geospatial.jp \
             --host nasu-ckan.s3.amazonaws.com \
             --host s3.ap-northeast-1.wasabisys.com
+      - name: Audit read coverage and pending reviews
+        run: .venv/bin/python -m tests.evaluation.audit results/report.jsonl > results/audit.json
       - name: Find previous successful run on this branch
         env:
           GH_TOKEN: ${{ github.token }}

@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 
 import rhinestone as rs
 
+from .distributions import HOST, GeoJSONRuntime, download, exclusion
+
 Row = dict[str, Any]
 RASTERS = {
     "DSM": (rs.ProviderId.JAXA_AW3D_PREVIEW, (138.5, 35.2, 138.9, 35.6)),
@@ -81,7 +83,34 @@ def vector_review(
     return None
 
 
-def inspect_content(resource: rs.Resource, query: Row, case: dict[str, str]) -> Row:
+def confirmed_parks(frame: Any) -> bool:
+    # Conservative subset of the municipal register linked in README.md.
+    names = {
+        "黒磯公園",
+        "那珂川河畔公園",
+        "那珂川河畔運動公園",
+        "鳥野目河川公園",
+        "東那須野公園",
+        "山中新田児童公園",
+        "とようらコミュニティ公園",
+        "厚崎さわやか広場",
+        "沓掛二丁目公園",
+        "前弥六南町公園",
+    }
+    if "公園名" not in frame.columns:
+        return False
+    return bool(
+        len(frame)
+        and frame["公園名"].isin(names).all()
+        and frame.geometry.notna().all()
+        and not frame.geometry.is_empty.any()
+        and frame.geometry.geom_type.isin(["Point", "Polygon", "MultiPolygon"]).all()
+    )
+
+
+def inspect_content(
+    resource: rs.Resource, query: Row, case: dict[str, str], runtime: Any = None
+) -> Row:
     if "bbox" in query:
         rasterio = import_module("rasterio")
         ca = os.environ.get("CURL_CA_BUNDLE")
@@ -102,7 +131,7 @@ def inspect_content(resource: rs.Resource, query: Row, case: dict[str, str]) -> 
                 "valid_pixels": valid,
                 "review": valid > 0 and asset == case["geometry"],
             }
-    frame: Any = resource.open("pyogrio", runtime=import_module("pyogrio"))
+    frame: Any = resource.open("pyogrio", runtime=runtime or import_module("pyogrio"))
     shapes = sorted(set(frame.geometry[~frame.geometry.is_empty].geom_type.dropna()))
     compatible = any(
         s.removeprefix("Multi") in case["geometry"].split("|") for s in shapes
@@ -112,14 +141,25 @@ def inspect_content(resource: rs.Resource, query: Row, case: dict[str, str]) -> 
         box: list[float] = frame.to_crs(4326).total_bounds.tolist()
         if all(isfinite(v) for v in box):
             bounds = box
+    verdict = vector_review(
+        case, resource.provenance.resource_identifier, compatible, bounds
+    )
+    reason = "known_distribution" if verdict else "insufficient_evidence"
+    if verdict is False:
+        reason = "outside_area" if compatible else "incompatible_geometry"
+    elif verdict is None and case["id"] == "park" and bounds:
+        west, south, east, north = map(float, case["bbox"].split())
+        x1, y1, x2, y2 = bounds
+        if west <= x1 <= x2 <= east and south <= y1 <= y2 <= north:
+            if confirmed_parks(frame):
+                verdict, reason = True, "municipal_park_names"
     return {
         "rows": len(frame),
         "geometry": shapes,
         "columns": list(frame.columns),
         "bounds_wgs84": bounds,
-        "review": vector_review(
-            case, resource.provenance.resource_identifier, compatible, bounds
-        ),
+        "review": verdict,
+        "review_reason": reason,
     }
 
 
@@ -170,10 +210,26 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
         }
         run["results"].append(item)
         if url.scheme != "https" or url.hostname not in hosts:
+            item["skip_reason"] = (
+                "not_https" if url.scheme != "https" else "host_not_allowed"
+            )
             continue
         started = perf_counter()
         try:
-            item.update(inspect_content(r, query, case))
+            runtime = None
+            if url.hostname == HOST:
+                license_id = r.metadata.raw.get("license_id") or r.metadata.license
+                reason = exclusion(url, r.format, license_id)
+                if reason:
+                    item["skip_reason"] = reason
+                    continue
+                body, reason = download(url.path)
+                if reason:
+                    item["skip_reason"] = reason
+                    continue
+                item["bytes"] = len(body)
+                runtime = GeoJSONRuntime(r.uri, body)
+            item.update(inspect_content(r, query, case, runtime))
             item["read"] = "ok"
         except Exception as exc:
             item.update(
@@ -181,7 +237,8 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
                 error=type(exc).__name__,
                 cause=type(exc.__cause__).__name__,
             )
-        item["read_seconds"] = perf_counter() - started
+        finally:
+            item["read_seconds"] = perf_counter() - started
     return run
 
 
@@ -276,7 +333,7 @@ def main() -> None:
                     continue
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
-                    run.update(environment=env, hosts=args.host)
+                    run.update(environment=env, hosts=args.host, policy="geojson-parks-v1")
                     if args.public:
                         for item in run["results"]:
                             for key in ("path", "title", "columns"):
