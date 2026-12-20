@@ -6,10 +6,11 @@ from collections.abc import Mapping
 from http.client import HTTPSConnection
 from importlib import import_module
 from io import BytesIO
+from shutil import copyfileobj
 from time import sleep
 from typing import Any
 from urllib.parse import SplitResult, quote, urlsplit
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 HOST = "www.geospatial.jp"
 STORAGE_HOSTS = frozenset(
@@ -17,6 +18,7 @@ STORAGE_HOSTS = frozenset(
 )
 EVACUATION_ID = "db74071f-cd0a-406d-ba3d-57c7a25d9925"
 LIMIT = 48 * 1024 * 1024
+ARCHIVE_LIMIT = 256 * 1024 * 1024
 DIRECT = re.compile(
     r"/ckan/dataset/[A-Za-z0-9_-]+/resource/([a-f0-9-]{36})/download/([A-Za-z0-9_-]+[.](?:geojson|zip|kml|gpkg))"
 )
@@ -115,7 +117,7 @@ def single_shapefile(body: bytes) -> tuple[bytes, str | None]:
     """Isolate one matching set of components without extracting remote paths."""
     with ZipFile(BytesIO(body)) as archive:
         files = archive.infolist()
-        if len(files) > 128 or sum(f.file_size for f in files) > LIMIT:
+        if len(files) > 128 or sum(f.file_size for f in files) > ARCHIVE_LIMIT:
             return b"", "archive_limit"
         shapes = [f.filename for f in files if f.filename.lower().endswith(".shp")]
         if len(shapes) != 1:
@@ -133,9 +135,13 @@ def single_shapefile(body: bytes) -> tuple[bytes, str | None]:
         if not {"shp", "dbf", "shx"} <= parts.keys():
             return b"", "incomplete_shapefile"
         buffer = BytesIO()
-        with ZipFile(buffer, "w") as clean:
+        with ZipFile(buffer, "w", ZIP_DEFLATED, compresslevel=1) as clean:
             for ext, part in parts.items():
-                clean.writestr("data." + ext, archive.read(part))
+                with (
+                    archive.open(part) as source,
+                    clean.open("data." + ext, "w") as target,
+                ):
+                    copyfileobj(source, target, length=1024 * 1024)
         return buffer.getvalue(), None
 
 

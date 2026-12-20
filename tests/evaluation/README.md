@@ -38,11 +38,11 @@ uv run python -m tests.evaluation /tmp/parks.jsonl --score
 
 HTTPSに限定し、CKANの配布パス、拡張子、形式を照合する。クエリ付きの元URL、48 MiB超の配布は除外する。配布メタデータのサイズ、HTTPのContent-Length、受信バイト数の順に上限を確認する。
 
-評価条件 `vector-parks-v6` では次の形式を読み込む。除外した候補は未読とし、読込失敗・内容不一致と分ける。
+評価条件 `vector-parks-v7` では次の形式を読み込む。除外した候補は未読とし、読込失敗・内容不一致と分ける。
 
 - GeoJSON は単一の Feature と FeatureCollection をそのまま Pyogrio に渡す。
 - KML は UTF-8 の直接配布を対象とし、DOCTYPE や NetworkLink、Link、Url を含むものを除く。GeoPackage は SQLite ヘッダーと GPKG 識別子を確認する。どちらもレイヤー数が1以外なら `ambiguous_layer` とする。
-- Shapefile は ZIP 内の .shp が1件で、同一ディレクトリ・同名の .shx と .dbf が揃う場合に限る。対応する .prj と .cpg も含めてメモリ上で固定名の ZIP に詰め直す。元のファイル名でディスクに展開しない。128項目超または展開後の合計が48 MiB超なら `archive_limit`、対象が一意に決まらない場合は `ambiguous_shapefile`、必須ファイル不足は `incomplete_shapefile` とする。
+- Shapefile は ZIP 内の .shp が1件で、同一ディレクトリ・同名の .shx と .dbf が揃う場合に限る。対応する .prj と .cpg も含めてメモリ上で固定名の ZIP に詰め直す。1 MiBずつ読み出して再圧縮し、元のファイル名でディスクに展開しない。128項目超または展開後の合計が256 MiB超なら `archive_limit`、対象が一意に決まらない場合は `ambiguous_shapefile`、必須ファイル不足は `incomplete_shapefile` とする。
 
 週次評価では `--host gsic-opendata.s3.amazonaws.com` と `--host ckan-storage.s3.amazonaws.com` も指定する。上記のG空間情報センターから指定済みの両バケットのいずれかへのHTTPS 302転送だけを1回許可する。転送先は `/ckan/resources/{配布ID}/{ファイル名}` に限定し、元URLと同じIDとファイル名を要求する。バケットへの直接指定や再転送は許可しない。署名付きURLを記録せず、HTTPエラーは応答コードだけを記録する。各リクエストの前に1秒待ち、直列に取得する。複数の検索に現れる同一配布も順位ごとに計測する。取得済みバイト列をPyogrioへ渡すため、GDALのリモートアクセス経路は評価しない。
 

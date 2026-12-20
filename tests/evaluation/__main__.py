@@ -380,7 +380,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="vector-parks-v6"
+                        environment=env, hosts=args.host, policy="vector-parks-v7"
                     )
                     if args.public:
                         for item in run["results"]:

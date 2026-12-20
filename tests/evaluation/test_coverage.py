@@ -291,7 +291,7 @@ def test_archive_selection_and_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     assert prepare(archive(*parts, "b.shp"))[1] == "ambiguous_shapefile"
     assert prepare(archive(*parts, "nested/a.DBF"))[1] == "ambiguous_shapefile"
     assert prepare(archive("a.shp", "a.shx", "b.dbf"))[1] == "incomplete_shapefile"
-    monkeypatch.setattr(distributions, "LIMIT", 11)
+    monkeypatch.setattr(distributions, "ARCHIVE_LIMIT", 11)
     assert prepare(archive(*parts))[1] == "archive_limit"
 
 
