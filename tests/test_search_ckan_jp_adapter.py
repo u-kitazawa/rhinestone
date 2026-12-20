@@ -664,3 +664,28 @@ def test_search_ckan_jp_queries_match_observed_service_requests() -> None:
     river = observations["cases"]["river"]
     assert river["after"]["top_datasets"][0]["xckan_title"] == "河川"
     assert all(p["xckan_title"] != "河川" for p in river["before"]["top_datasets"])
+
+
+@pytest.mark.parametrize("mimetype", ["", " \t", None, "text/csv"])
+def test_search_ckan_jp_ignores_blank_resource_mimetype(mimetype: str | None) -> None:
+    response = fixture_json("search_ckan_jp/package_search.json")
+    response["result"]["results"][0]["resources"][1]["mimetype"] = mimetype
+    endpoint = "https://search.ckan.jp/backend/api"
+    client = RecordingJsonClient({endpoint + "/package_search": response})
+    adapter = SearchCkanJpAdapter(endpoint=endpoint, get_json=client)
+
+    filtered = adapter.search(SearchQuery(text="river", format=(Format.GEOJSON,)))
+    assert [item.reference.resource_identifier for item in filtered] == ["resource-1"]
+
+    geojson, csv = adapter.search(SearchQuery(text="river"))
+    assert geojson.reference.parameters["media_type"] == "application/geo+json"
+    assert csv.access_plan is not None
+    if mimetype == "text/csv":
+        assert (
+            csv.reference.parameters["media_type"]
+            == csv.access_plan.media_type
+            == mimetype
+        )
+    else:
+        assert "media_type" not in csv.reference.parameters
+        assert csv.access_plan.media_type is None
