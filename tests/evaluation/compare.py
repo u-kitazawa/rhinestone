@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from .__main__ import Row, queries, scenarios, summary
+from .distributions import EVACUATION_ID
 
 
 def signature(runs: list[Row]) -> str:
@@ -44,6 +45,17 @@ def metrics(runs: list[Row]) -> dict[str, float | None]:
 
 def render(current: list[Row], previous: list[Row]) -> str:
     lines = ["## 実データ評価", ""]
+    if any(
+        item.get("dataset") == EVACUATION_ID and item.get("read") == "ok"
+        for run in current
+        for item in run["results"]
+    ):
+        lines.extend(
+            [
+                "[国土地理院ウェブサイト](https://www.gsi.go.jp/bousaichiri/hinanbasho.html)の「指定緊急避難場所データ」をAIGIDが加工した配布を使用し、Rhinestoneで評価結果を集計しました。",
+                "",
+            ]
+        )
     if not previous:
         lines.append("前回の記録がないため今回の値のみ表示します。")
     elif signature(current) != signature(previous):

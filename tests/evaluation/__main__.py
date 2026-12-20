@@ -22,7 +22,7 @@ import rhinestone as rs
 from .distributions import (
     HOST,
     LIMIT,
-    STORAGE,
+    STORAGE_HOSTS,
     DownloadError,
     GeoJSONRuntime,
     download,
@@ -245,7 +245,7 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
         started = perf_counter()
         try:
             runtime = None
-            if url.hostname == STORAGE:
+            if url.hostname in STORAGE_HOSTS:
                 item["skip_reason"] = "redirect_only"
                 continue
             if url.hostname == HOST:
@@ -258,7 +258,9 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
                 if type(size) is int and size > LIMIT:
                     item["skip_reason"] = "too_large"
                     continue
-                body, reason = download(url.path, allow_storage=STORAGE in hosts)
+                body, reason = download(
+                    url.path, storage_hosts=STORAGE_HOSTS.intersection(hosts)
+                )
                 if reason:
                     item["skip_reason"] = reason
                     continue
@@ -373,7 +375,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="geojson-parks-v4"
+                        environment=env, hosts=args.host, policy="geojson-parks-v5"
                     )
                     if args.public:
                         for item in run["results"]:

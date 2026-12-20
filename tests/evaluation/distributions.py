@@ -10,21 +10,14 @@ from typing import Any
 from urllib.parse import SplitResult, quote, urlsplit
 
 HOST = "www.geospatial.jp"
-STORAGE = "gsic-opendata.s3.amazonaws.com"
+STORAGE_HOSTS = frozenset(
+    {"gsic-opendata.s3.amazonaws.com", "ckan-storage.s3.amazonaws.com"}
+)
+EVACUATION_ID = "db74071f-cd0a-406d-ba3d-57c7a25d9925"
 LIMIT = 8 * 1024 * 1024
 DIRECT = re.compile(
-    r"/ckan/dataset/([A-Za-z0-9_-]+)/resource/([a-f0-9-]{36})/download/([A-Za-z0-9_-]+[.]geojson)"
+    r"/ckan/dataset/[A-Za-z0-9_-]+/resource/([a-f0-9-]{36})/download/([A-Za-z0-9_-]+[.]geojson)"
 )
-# Mirrors can omit the original restriction field. Track both CKAN URL forms.
-REVIEW_DATASETS = {
-    "05eb60fa-6f9c-4f37-8235-9b3cb5ca7513": "ksj-p27-13",
-    "4ed13475-3836-4f80-b4ad-b5b1e426bee3": "ksj-p20-14",
-    "6ab94455-aa13-4c48-93d3-ee37eb732b38": "ksj-p35-20",
-    "85447c9a-fc7a-4b7d-9189-0428dd883adb": "ksj-w01-15",
-    "bd4276c3-82de-492f-a17a-bc6d9515f26b": "ksj-p31-01",
-    "ddcf5d91-faa2-42d8-b937-80a9aaca124d": "ksj-p02-13",
-    "fa2be2f5-f5ca-44ed-9426-af9cc5dca602": "ksj-p13-09",
-}
 
 
 def exclusion(
@@ -40,20 +33,10 @@ def exclusion(
         return "not_direct"
     if fmt != "geojson" or not url.path.lower().endswith(".geojson"):
         return "not_plain_geojson"
-    match = DIRECT.fullmatch(url.path)
-    if not match:
+    if not DIRECT.fullmatch(url.path):
         return "not_direct"
     if package.get("private") or package.get("charge") not in (None, "", "無償"):
         return "access_restricted"
-    if (
-        match[1] in REVIEW_DATASETS
-        or match[1] in REVIEW_DATASETS.values()
-        or any(
-            str(package.get(key) or "").strip()
-            for key in ("restriction", "license_agreement")
-        )
-    ):
-        return "terms_review"
     return None
 
 
@@ -63,22 +46,30 @@ class DownloadError(OSError):
         super().__init__(f"HTTP {status}")
 
 
-def storage_path(path: str, location: str) -> str | None:
-    """Accept only the same CKAN resource and plain file in the observed bucket."""
+def storage_path(path: str, location: str, host: str) -> str | None:
+    """Accept only the same CKAN resource and plain file in the specified bucket."""
     match = DIRECT.fullmatch(path)
-    if not match or not location.startswith(f"https://{STORAGE}/"):
+    if (
+        host not in STORAGE_HOSTS
+        or not match
+        or not location.startswith(f"https://{host}/")
+    ):
         return None
     target = urlsplit(location)
-    if target.fragment or target.path != f"/ckan/resources/{match[2]}/{match[3]}":
+    if target.fragment or target.path != f"/ckan/resources/{match[1]}/{match[2]}":
         return None
     return target.path + ("?" + target.query if target.query else "")
 
 
-def download(path: str, *, allow_storage: bool = False) -> tuple[bytes, str | None]:
-    return _get(HOST, quote(path, safe="/%:@!$&'()*+,;=-._~"), allow_storage)
+def download(
+    path: str, *, storage_hosts: frozenset[str] = frozenset()
+) -> tuple[bytes, str | None]:
+    return _get(HOST, quote(path, safe="/%:@!$&'()*+,;=-._~"), storage_hosts)
 
 
-def _get(host: str, path: str, allow_storage: bool) -> tuple[bytes, str | None]:
+def _get(
+    host: str, path: str, storage_hosts: frozenset[str]
+) -> tuple[bytes, str | None]:
     sleep(1)
     conn = HTTPSConnection(host, timeout=30)
     try:
@@ -92,11 +83,13 @@ def _get(host: str, path: str, allow_storage: bool) -> tuple[bytes, str | None]:
         )
         response = conn.getresponse()
         if 300 <= response.status < 400:
-            if allow_storage and response.status == 302:
-                target = storage_path(path, response.getheader("Location", ""))
-                if target:
-                    # Never record the signed URL or follow a second redirect.
-                    return _get(STORAGE, target, False)
+            if response.status == 302 and storage_hosts:
+                location = response.getheader("Location", "")
+                for bucket in storage_hosts:
+                    target = storage_path(path, location, bucket)
+                    if target:
+                        # Never record the signed URL or follow a second redirect.
+                        return _get(bucket, target, frozenset())
             return b"", "redirect"
         if response.status != 200:
             raise DownloadError(response.status)

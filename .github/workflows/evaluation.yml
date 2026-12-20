@@ -1,6 +1,8 @@
 name: Real data evaluation
 
 on:
+  push:
+    branches: [test/evaluation-coverage]
   workflow_dispatch:
   schedule:
     - cron: "17 19 * * 6" # Sunday 04:17 JST
@@ -48,7 +50,7 @@ jobs:
           mkdir -p results
           .venv/bin/python -m tests.evaluation results/report.jsonl --public \
             --host www.geospatial.jp --host gsic-opendata.s3.amazonaws.com \
-            --host nasu-ckan.s3.amazonaws.com \
+            --host ckan-storage.s3.amazonaws.com --host nasu-ckan.s3.amazonaws.com \
             --host s3.ap-northeast-1.wasabisys.com
           .venv/bin/python -m tests.evaluation.audit results/report.jsonl > results/audit.json
       - name: Find previous successful run on this branch

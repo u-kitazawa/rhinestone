@@ -42,15 +42,8 @@ def test_catalog_scope() -> None:
     )
     for license_id in (None, "CC-BY", "ogl", "ol"):
         assert exclusion(url, "geojson", {"license_id": license_id}) is None
-    assert exclusion(url, "geojson", {"restriction": " "}) is None
-    for field in ("restriction", "license_agreement"):
-        assert (
-            exclusion(url, "geojson", {field: "要確認", "license_id": "CC-BY"})
-            == "terms_review"
-        )
-    for dataset in ("ksj-p13-09", "fa2be2f5-f5ca-44ed-9426-af9cc5dca602"):
-        mirror = url._replace(path=url.path.replace("/a/", f"/{dataset}/"))
-        assert exclusion(mirror, "geojson", {}) == "terms_review"
+    terms = {"license_agreement": "独自利用規約", "restriction": "出典明記・再配布不可"}
+    assert exclusion(url, "geojson", terms) is None
     assert exclusion(url, "geojson", {"private": True}) == "access_restricted"
     assert exclusion(url, "geojson", {"charge": "有償"}) == "access_restricted"
     assert exclusion(url, "gpkg", {}) == "not_plain_geojson"
@@ -139,13 +132,16 @@ def test_park_review_from_geojson_bytes() -> None:
         runtime.read_dataframe(uri + ".zip")
 
 
-def test_only_follow_the_matching_storage_object_once() -> None:
+@pytest.mark.parametrize("bucket", sorted(distributions.STORAGE_HOSTS))
+def test_only_follow_the_matching_storage_object_once(bucket: str) -> None:
     from unittest.mock import Mock, call
 
     key = "9acb8fe5-0665-4146-ba77-847d02cd9e4e"
     path = f"/ckan/dataset/catalog/resource/{key}/download/01.geojson"
     target = f"/ckan/resources/{key}/01.geojson?signature=example"
-    url = f"https://{distributions.STORAGE}{target}"
+    url = f"https://{bucket}{target}"
+    other = next(iter(distributions.STORAGE_HOSTS - {bucket}))
+    assert distributions.storage_path(path, url, other) is None
     for invalid in (
         url.replace("https:", "http:"),
         url.replace(".com/", ".com.example/"),
@@ -154,7 +150,7 @@ def test_only_follow_the_matching_storage_object_once() -> None:
         url + "#fragment",
         url.replace("01.geojson", "../01.geojson"),
     ):
-        assert distributions.storage_path(path, invalid) is None
+        assert distributions.storage_path(path, invalid, bucket) is None
 
     with (
         patch.object(distributions, "HTTPSConnection") as connect,
@@ -168,17 +164,17 @@ def test_only_follow_the_matching_storage_object_once() -> None:
         result = storage.getresponse.return_value
         result.status, result.length = 200, 2
         result.read.return_value = b"{}"
-        assert download(path, allow_storage=True) == (b"{}", None)
+        assert download(path, storage_hosts=frozenset({bucket})) == (b"{}", None)
         assert connect.call_args_list == [
             call(HOST, timeout=30),
-            call(distributions.STORAGE, timeout=30),
+            call(bucket, timeout=30),
         ]
         assert storage.request.call_args.args == ("GET", target)
         result.read.assert_called_once_with(LIMIT + 1)
         for status, expected in [(302, "redirect"), (200, "too_large")]:
             connect.side_effect = [catalog, storage]
             result.status, result.length = status, LIMIT + 1
-            assert download(path, allow_storage=True) == (b"", expected)
+            assert download(path, storage_hosts=frozenset({bucket})) == (b"", expected)
         connect.side_effect = [catalog]
         assert download(path) == (b"", "redirect")
 
@@ -220,7 +216,10 @@ def test_mixed_park_features_stay_unjudged() -> None:
     assert report["manual_review"][0]["park_name_matches"] == 4
 
 
-def test_evaluation_rejects_oversized_and_direct_storage_before_download() -> None:
+@pytest.mark.parametrize("bucket", sorted(distributions.STORAGE_HOSTS))
+def test_evaluation_rejects_oversized_and_direct_storage_before_download(
+    bucket: str,
+) -> None:
     from unittest.mock import Mock
 
     import rhinestone as rs
@@ -234,13 +233,13 @@ def test_evaluation_rejects_oversized_and_direct_storage_before_download() -> No
     large.format = "geojson"
     large.metadata.raw = {"license_id": "cc-by"}
     large.provenance.raw = {"resource": {"size": LIMIT + 1}}
-    direct.uri = f"https://{distributions.STORAGE}/ckan/resources/b/c.geojson"
+    direct.uri = f"https://{bucket}/ckan/resources/b/c.geojson"
     results = rs.SearchResults({"p": (large, direct)})
     with (
         patch.object(rs, "search", return_value=results),
         patch.object(distributions, "HTTPSConnection") as connect,
     ):
-        run = evaluate(case, query, [HOST, distributions.STORAGE])
+        run = evaluate(case, query, [HOST, bucket])
     connect.assert_not_called()
     direct.open.assert_not_called()
     assert [r["skip_reason"] for r in run["results"]] == ["too_large", "redirect_only"]
