@@ -502,7 +502,8 @@ class SearchQuery:
     are within [-180, 180], latitudes within [-90, 90], and south <= north.
     West > east denotes an antimeridian-crossing box. ``time`` is a pair where
     either endpoint may be ``None``. Unsupported supplied criteria
-    are reported through ``SearchResults.diagnostics``.
+    are reported through ``SearchResults.diagnostics``. Set ``use_format_facets``
+    to opt into a potentially incomplete search using catalog format counts.
     """
 
     text: str | None = None
@@ -512,8 +513,11 @@ class SearchQuery:
     format: tuple[Format | FormatPreset, ...] | None = None
     limit: int | None = None
     providers: Sequence[ProviderId | str] | None = None
+    use_format_facets: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.use_format_facets) is not bool:
+            raise ConfigValidationError("use_format_facets must be a boolean")
         raw_providers = cast(object, self.providers)
         if raw_providers is not None:
             if isinstance(raw_providers, str) or not isinstance(
@@ -666,6 +670,7 @@ class SearchQuery:
             time=self.time if "time" in supported else None,
             format=self.format if "format" in supported else None,
             limit=self.limit if "limit" in supported else None,
+            use_format_facets=self.use_format_facets,
         )
 
     @property
@@ -690,7 +695,7 @@ class SearchDiagnostic:
     """Explain how one source participated in a federated search.
 
     ``reason`` is normally ``unsupported``, ``missing_required``,
-    ``area_resolution_failed``, ``provider_failure``, or ``item_skipped``.
+    ``area_resolution_failed``, ``provider_failure``, ``partial_search``, or ``item_skipped``.
     For provider failures, ``failure_type`` distinguishes metadata retrieval,
     response interpretation, and unavailable credentials without exposing raw
     exceptions in search results. Item-scoped diagnostics identify the skipped

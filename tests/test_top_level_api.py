@@ -56,6 +56,7 @@ def test_standard_application_is_lazy_cached_and_uses_builtin_catalog(
                 "format": None,
                 "limit": 3,
                 "providers": None,
+                "use_format_facets": None,
             },
         ),
         (
@@ -68,6 +69,7 @@ def test_standard_application_is_lazy_cached_and_uses_builtin_catalog(
                 "format": None,
                 "limit": None,
                 "providers": None,
+                "use_format_facets": None,
             },
         ),
     ]

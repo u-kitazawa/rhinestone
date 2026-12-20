@@ -151,7 +151,12 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
             d.reason
             for d in results.diagnostics
             if d.reason
-            in {"provider_failure", "area_resolution_failed", "missing_required"}
+            in {
+                "provider_failure",
+                "area_resolution_failed",
+                "missing_required",
+                "partial_search",
+            }
         ),
         "ok" if results else "empty",
     )
@@ -194,7 +199,9 @@ def summary(runs: list[Row]) -> Row:
         raise ValueError(
             "Only successfully read candidates can be judged with true/false"
         )
-    times = sorted(r["seconds"] for r in runs if r["status"] in ("ok", "empty"))
+    times = sorted(
+        r["seconds"] for r in runs if r["status"] in ("ok", "empty", "partial_search")
+    )
     items: list[Row] = [i for r in runs for i in r["results"]]
     hits = misses = 0
     for r in runs:

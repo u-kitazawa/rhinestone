@@ -47,8 +47,19 @@ Resourceの宣言済み名称に多く一致するもの、次に説明文に多
 `limit` は形式照合・重複除去後のResource数です。有限の正の `limit` では、初回に
 `min(100, max(10, limit))` Datasetを要求します。候補が不足した場合は、
 応答の `count` と取得済みのDataset数に従い、`start` を進めて最大100件ずつ追加取得します。
-例えば `limit=10` で1,342件を最後まで調べる場合、検索元が要求どおりに返せば
+例えば `use_format_facets=False, limit=10` で1,342件を最後まで調べる場合、検索元が要求どおりに返せば
 初回10件、続いて100件ずつ13回、最後に32件の計15回です。
+
+速度を優先し、有限の正の `limit` と `format` に加えて `use_format_facets=True` を指定すると、初回応答の
+`facets.facet_fields.res_format` も確認します。初回に候補がなく、空でない有効な集計に
+指定形式（別名やプリセットの展開先を含む）が一つもない場合は、残りの取得を省きます。
+集計の欠落や不正な値を検出した場合は従来どおり続行します。
+
+この場合、`results.diagnostics` に `reason="partial_search"`、
+`detail="no_matching_format_facet"` を記録します。形式集計は全配布を網羅する保証がなく、
+特にMIME typeだけで識別できる配布が後続ページにあると見落とす場合があります。
+既定の `use_format_facets=False` では、候補が上限に達するか全ページを確認するまで検索します。
+このオプションは他のProviderの検索や `limit=None` の取得範囲には影響しません。
 
 追加取得したDatasetは応答ごとに初回の要求件数単位に区切り、各グループ内で
 Resourceを巡回します。Discoveryの `provenance.query_parameters` は実際に送信した

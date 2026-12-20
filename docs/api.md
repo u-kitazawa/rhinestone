@@ -134,8 +134,13 @@ results = app.search(text="河川", limit=10)
 result = results[0]
 ```
 
-`text`、`area`、`bbox`、`time`、`format`、`limit`、`providers`をキーワードで指定できます。`area`は行政区域名・別名・コードを受け取り、area対応Providerには正式区域名を直接渡します。それ以外ではbbox対応ProviderにCRS84 bbox、明示的なtext fallbackを持つProviderに正式区域名として投影されます。`area`と`bbox`は同時指定できず、未知区域はProvider呼び出し前に`area_resolution_failed` diagnosticになります。`SearchQuery`を直接渡す場合は
+`text`、`area`、`bbox`、`time`、`format`、`limit`、`providers`、`use_format_facets`をキーワードで指定できます。`area`は行政区域名・別名・コードを受け取り、area対応Providerには正式区域名を直接渡します。それ以外ではbbox対応ProviderにCRS84 bbox、明示的なtext fallbackを持つProviderに正式区域名として投影されます。`area`と`bbox`は同時指定できず、未知区域はProvider呼び出し前に`area_resolution_failed` diagnosticになります。`SearchQuery`を直接渡す場合は
 `rhinestone.models`からimportします。
+
+search.ckan.jp の形式指定検索で速度を優先する場合は `use_format_facets=True` を指定できます。
+`results.diagnostics` に `reason="partial_search"` があれば、未確認の配布が残っています。
+既定値は `False` です。形式集計による打ち切りを行わず、MIME typeのみで判別できる配布も検索します。
+詳細は[横断CKAN検索](api/adapters/search-ckan-jp.md)を参照してください。
 
 `format`は`Format`または`FormatPreset`の空でないtupleで指定し、複数値はOR条件です。
 文字列やlistは`ConfigValidationError`になります。`limit`はProviderごとの上限であり、

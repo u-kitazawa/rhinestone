@@ -1,7 +1,7 @@
 """Discovery adapter for the Japanese cross-CKAN search service."""
 
 from collections import Counter, deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
 from ...._uri import is_valid_http_authority
@@ -20,6 +20,7 @@ from ....models import (
     SearchDiagnostic,
     SearchQuery,
 )
+from ....representations import canonical_format
 from ....resolution import resource_from_delivery
 from ....security import DestinationPolicy
 from ...knowledge._japan_administrative_areas import JAPAN_ADMINISTRATIVE_AREAS
@@ -80,7 +81,9 @@ class SearchCkanJpAdapter(ProviderAdapter):
         seen: set[tuple[str | None, str | None, str | None, str | None, str | None]] = (
             set()
         )
-        for packages, page_params in self._pages(endpoint, params, diagnostics):
+        for packages, page_params in self._pages(
+            endpoint, params, diagnostics, query, found
+        ):
             batches: list[deque[Resource]] = []
             for package in packages:
                 if package is None:
@@ -125,7 +128,12 @@ class SearchCkanJpAdapter(ProviderAdapter):
         return self._search_results(found, diagnostics)
 
     def _pages(
-        self, endpoint: str, params: dict[str, Any], diagnostics: list[SearchDiagnostic]
+        self,
+        endpoint: str,
+        params: dict[str, Any],
+        diagnostics: list[SearchDiagnostic],
+        query: SearchQuery,
+        found: list[Resource],
     ) -> Iterator[tuple[tuple[JsonObject | None, ...], dict[str, Any]]]:
         # Fetch more datasets on subsequent requests without changing the
         # round-robin groups or inspecting unused groups after reaching limit.
@@ -166,6 +174,22 @@ class SearchCkanJpAdapter(ProviderAdapter):
                 raise ProviderResponseError(
                     "search.ckan.jp result is empty before its declared count"
                 )
+            if (
+                start == 0
+                and not found
+                and query.use_format_facets
+                and query.format is not None
+                and _formats_absent(result, query)
+            ):
+                diagnostics.append(
+                    SearchDiagnostic(
+                        source_id=self.adapter_type,
+                        skipped_conditions=frozenset(),
+                        reason="partial_search",
+                        detail="no_matching_format_facet",
+                    )
+                )
+                return
             start += received
             remaining = total - start
             batch_size = (100 // group_size) * group_size
@@ -329,6 +353,28 @@ class SearchCkanJpAdapter(ProviderAdapter):
     def _matches_query_formats(formats: frozenset[str], query: SearchQuery) -> bool:
         requested = {value.value for value in query.expanded_formats}
         return bool(formats & requested) or (not formats and "unknown" in requested)
+
+
+def _formats_absent(result: JsonObject, query: SearchQuery) -> bool:
+    """Use only valid nonempty Solr field counts as a hint, never proof."""
+    facets = result.get("facets")
+    if not isinstance(facets, Mapping):
+        return False
+    fields = cast(JsonObject, facets).get("facet_fields")
+    if not isinstance(fields, Mapping):
+        return False
+    raw = cast(JsonObject, fields).get("res_format")
+    if not isinstance(raw, list):
+        return False
+    values = cast(list[Any], raw)
+    if not values or len(values) % 2:
+        return False
+    requested = {item.value for item in query.expanded_formats}
+    for name, count in zip(values[::2], values[1::2], strict=True):
+        fmt = canonical_format(name)
+        if fmt is None or type(count) is not int or count <= 0 or fmt in requested:
+            return False
+    return True
 
 
 _PREFECTURES = tuple(
