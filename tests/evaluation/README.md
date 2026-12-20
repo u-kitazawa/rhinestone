@@ -34,7 +34,9 @@ uv run python -m tests.evaluation /tmp/parks.jsonl --score
 
 ## 読み込み範囲と判定根拠の監査
 
-`--host www.geospatial.jp` で[利用約款](https://front.geospatial.jp/about/)と配布条件を考慮し、CC BY・CC0の許可表に一致するHTTPSのGeoJSONを検査する。CKANの配布パス、拡張子、形式を照合する。クエリ付きの元URL、ZIP、8 MiB超は除外する。配布メタデータのサイズ、HTTPのContent-Length、受信バイト数の順に上限を確認する。
+`--host www.geospatial.jp` でG空間情報センターの公開GeoJSONを認証なしで検査する。ライセンス名やその欠落だけでは除外しない。非公開または料金区分が無償以外なら `access_restricted`、`restriction` または `license_agreement` に記載があれば `terms_review` として取得を保留する。料金区分の欠落は有償扱いしない。検索元によって制限欄が欠落するため、個別約款の指定を確認した国土数値情報7件は元のデータセットIDまたは名称でも照合する。保留は利用禁止の判定を意味しない。検査結果から元データの再配布可否は判断できない。
+
+HTTPSに限定し、CKANの配布パス、拡張子、形式を照合する。クエリ付きの元URL、ZIP、8 MiB超は除外する。配布メタデータのサイズ、HTTPのContent-Length、受信バイト数の順に上限を確認する。
 
 週次評価では `--host gsic-opendata.s3.amazonaws.com` も指定する。上記のG空間情報センターからこのバケットへのHTTPS 302転送だけを1回許可する。転送先は `/ckan/resources/{配布ID}/{ファイル名}` に限定し、元URLと同じIDとファイル名を要求する。バケットへの直接指定や再転送は許可しない。署名付きURLを記録せず、HTTPエラーは応答コードだけを記録する。各リクエストの前に1秒待ち、直列に取得する。複数の検索に現れる同一配布も順位ごとに計測する。取得済みバイト列をPyogrioへ渡すため、GDALのリモートアクセス経路は評価しない。
 
