@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 import rhinestone as rs
 
+from .content import content_review
 from .distributions import (
     HOST,
     LIMIT,
@@ -166,7 +167,17 @@ def inspect_content(
     reason = "known_distribution" if verdict else "insufficient_evidence"
     if verdict is False:
         reason = "outside_area" if compatible else "incompatible_geometry"
-    elif verdict is None and case["id"] == "park" and bounds:
+    elif verdict is None and bounds:
+        decision = content_review(
+            case,
+            resource.provenance.resource_identifier,
+            resource.provenance.dataset_identifier,
+            frame,
+            bounds,
+        )
+        if decision is not None:
+            verdict, reason, evidence["evidence_rows"] = decision
+    if verdict is None and case["id"] == "park" and bounds:
         west, south, east, north = map(float, case["bbox"].split())
         x1, y1, x2, y2 = bounds
         if west <= x1 <= x2 <= east and south <= y1 <= y2 <= north:
@@ -380,7 +391,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="vector-parks-v7"
+                        environment=env, hosts=args.host, policy="vector-content-v8"
                     )
                     if args.public:
                         for item in run["results"]:
