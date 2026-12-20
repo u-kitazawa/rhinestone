@@ -46,7 +46,7 @@ def test_catalog_scope() -> None:
     assert exclusion(url, "geojson", terms) is None
     assert exclusion(url, "geojson", {"private": True}) == "access_restricted"
     assert exclusion(url, "geojson", {"charge": "有償"}) == "access_restricted"
-    assert exclusion(url, "gpkg", {}) == "not_plain_geojson"
+    assert exclusion(url, "gpkg", {}) == "format_mismatch"
     assert exclusion(url._replace(query="x"), "geojson", {}) == "not_direct"
     assert (
         exclusion(
@@ -114,7 +114,7 @@ def test_park_review_from_geojson_bytes() -> None:
         {"type":"Feature","properties":{"Name":"烏ヶ森公園"},
          "geometry":{"type":"Point","coordinates":[139.96,36.89]}}
     ]}""".encode()
-    runtime = distributions.GeoJSONRuntime(uri, body)
+    runtime = distributions.VectorRuntime(uri, body)
     resource = Mock()
     resource.provenance.resource_identifier = "unknown"
     frame = runtime.read_dataframe(uri)
