@@ -41,3 +41,22 @@ uv run python -m tests.evaluation /tmp/parks.jsonl --score
 実行画面のSummaryに全体・提供元別の数値を表示する。同一ブランチの前回成功時とシナリオ・検索条件・対象ホストが一致すれば差分も表示する。初回や前回の成果物が期限切れの場合は今回の値のみ。再実行時はその実行番号より前の成功分を参照する。
 
 Artifact `evaluation` は30日保存する。通常は `summary.md` と `report.jsonl` を含み、中断時は書き込み済みの結果を可能な範囲で保存する。共有用の `--public` はパス、タイトル、列名を省く。配布ID、ホスト、検索条件、読み込み結果は残る。
+
+## search.ckan.jp の形式未登録データの追加検索（手動検証）
+
+```sh
+uv run python -m tests.evaluation.format_probe --verify "人口 東京都" "森林 福岡県"
+```
+
+1引数を1検索として、地域名も含む本文をAdapterへ渡す。形式はPYOGRIO、上限は10配布。
+形式集計で部分検索になったときだけ、同じ検索語で `fq=-res_format:[* TO *]` を指定して
+形式の索引がないデータセットを調べる。追加分もページをまたぐ場合がある。
+形式登録済みのCSVと形式欄が空のGeoJSONが同居するデータセットは追加検索から漏れ得る。
+これは実験用の処理で、通常の検索動作には影響しない。
+
+検索ごとにJSONを1行出力する。`initial_seconds` と `initial_calls` は追加検索前、
+`seconds` と `calls` は追加検索を含む値。いずれも検証用の通信を含めない。
+`--verify` では初回応答を再利用し、部分検索になった場合のみ通常のページ取得を続ける。
+配布元、データセットID、配布ID、URLで上位候補の差分（`missing`、`extra`）と
+順序を含む一致（`same_order`）を比較する。配布ファイルの内容は検査しない。
+検索中の索引更新でも差が生じ得る。`error` または `verification_error` のある行は比較対象から除く。
