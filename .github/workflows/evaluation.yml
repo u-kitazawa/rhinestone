@@ -1,8 +1,6 @@
 name: Real data evaluation
 
 on:
-  push:
-    branches: [test/308-vector-reads]
   workflow_dispatch:
   schedule:
     - cron: "17 19 * * 6" # Sunday 04:17 JST

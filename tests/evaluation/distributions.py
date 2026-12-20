@@ -9,7 +9,7 @@ from io import BytesIO
 from time import sleep
 from typing import Any
 from urllib.parse import SplitResult, quote, urlsplit
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 HOST = "www.geospatial.jp"
 STORAGE_HOSTS = frozenset(
@@ -121,7 +121,7 @@ def single_shapefile(body: bytes) -> tuple[bytes, str | None]:
         if len(shapes) != 1:
             return b"", "ambiguous_shapefile"
         stem = shapes[0][:-4]
-        parts = {}
+        parts: dict[str, ZipInfo] = {}
         for entry in files:
             base, _, ext = entry.filename.rpartition(".")
             ext = ext.lower()
@@ -144,9 +144,14 @@ def prepare_vector(path: str, body: bytes) -> tuple[bytes, str | None]:
         return single_shapefile(body)
     if path.endswith(".geojson"):
         obj = json.loads(body)
-        if not isinstance(obj, dict) or obj.get("type") not in (
-            "Feature",
-            "FeatureCollection",
+        if (
+            not isinstance(obj, dict)
+            or "type" not in obj
+            or obj["type"]
+            not in (
+                "Feature",
+                "FeatureCollection",
+            )
         ):
             raise ValueError("Expected GeoJSON Feature or FeatureCollection")
         return body, None

@@ -1,5 +1,6 @@
 """Offline checks for the distribution audit."""
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -268,3 +269,75 @@ def test_feature_probe() -> None:
     frame = distributions.VectorRuntime(uri, body).read_dataframe(uri)
     assert frame["value"].tolist() == [3]
     assert frame.geometry.x.tolist() == [140]
+
+
+def test_archive_selection_and_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    def archive(*names: str) -> bytes:
+        stream = BytesIO()
+        with ZipFile(stream, "w") as zip_file:
+            for name in names:
+                zip_file.writestr(name, b"part")
+        return stream.getvalue()
+
+    parts = ("nested/a.SHP", "nested/a.shx", "nested/a.dbf")
+    prepare = distributions.single_shapefile
+    body, reason = prepare(archive(*parts, "../extra.txt", "other.dbf"))
+    assert reason is None
+    with ZipFile(BytesIO(body)) as cleaned:
+        assert set(cleaned.namelist()) == {"data.shp", "data.shx", "data.dbf"}
+    assert prepare(archive(*parts, "b.shp"))[1] == "ambiguous_shapefile"
+    assert prepare(archive(*parts, "nested/a.DBF"))[1] == "ambiguous_shapefile"
+    assert prepare(archive("a.shp", "a.shx", "b.dbf"))[1] == "incomplete_shapefile"
+    monkeypatch.setattr(distributions, "LIMIT", 11)
+    assert prepare(archive(*parts))[1] == "archive_limit"
+
+
+def test_reject_unexpected_vector_content() -> None:
+    prepare = distributions.prepare_vector
+    assert prepare("a.kml", b"<!DOCTYPE kml><kml/>")[1] == "external_xml"
+    assert prepare("a.kml", b"<kml><NetworkLink/></kml>")[1] == "unsupported_kml"
+    with pytest.raises(ValueError):
+        prepare("a.gpkg", b"SQLite format 3\x00")
+    runtime = distributions.VectorRuntime("https://example.org/a.zip", b"")
+    with pytest.raises(ValueError):
+        runtime.read_dataframe("/vsizip//vsicurl/https://example.org/b.zip")
+
+
+def test_native_vector_probes(tmp_path: Path) -> None:
+    from importlib import import_module
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    pytest.importorskip("geopandas")
+    pytest.importorskip("pyogrio")
+    gpd = import_module("geopandas")
+    frame = gpd.GeoDataFrame(
+        {"name": ["park"]}, geometry=gpd.points_from_xy([140], [36]), crs=4326
+    )
+    frame.to_file(tmp_path / "park.shp")
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        for file in tmp_path.iterdir():
+            archive.write(file, "sub/" + file.name)
+    path = tmp_path / "park.gpkg"
+    frame.to_file(path, layer="parks")
+    kml = b'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><Point><coordinates>140,36</coordinates></Point></Placemark></Document></kml>'
+    for name, body in [
+        ("park.zip", stream.getvalue()),
+        ("park.gpkg", path.read_bytes()),
+        ("park.kml", kml),
+    ]:
+        uri = "https://example.org/" + name
+        data, reason = distributions.prepare_vector(name, body)
+        assert reason is None
+        runtime = distributions.VectorRuntime(uri, data)
+        target = "/vsizip//vsicurl/" + uri if name.endswith(".zip") else uri
+        assert runtime.read_dataframe(target).geometry.x.tolist() == [140]
+    frame.to_file(path, layer="other")
+    assert (
+        distributions.prepare_vector(path.name, path.read_bytes())[1]
+        == "ambiguous_layer"
+    )
