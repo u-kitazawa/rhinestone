@@ -32,12 +32,20 @@ def audit(runs: list[Row]) -> Row:
             ] += 1
             if state != "ok":
                 continue
+            reason = item.get("review_reason")
+            if reason is None:
+                if item["review"] is None:
+                    reason = "insufficient_evidence"
+                elif "valid_pixels" in item and "asset" in item:
+                    reason = "raster_asset_and_pixels"
+                else:
+                    reason = "unrecorded"
             entry: Row = {
                 "case": run["case"]["id"],
                 "provider": run["provider"],
                 "resource": item.get("resource"),
                 "rank": item["rank"],
-                "reason": item.get("review_reason", "insufficient_evidence"),
+                "reason": reason,
                 "rows": item.get("rows"),
             }
             if item["review"] is None:

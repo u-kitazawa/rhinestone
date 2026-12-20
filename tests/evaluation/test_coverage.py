@@ -23,7 +23,14 @@ def test_public_audit() -> None:
                 {"read": "skipped", "host": HOST},
                 {"read": "skipped", "host": HOST, "skip_reason": "too_large"},
                 {"read": "ok", "resource": "a", "rank": 3, "review": None},
-                {"read": "ok", "resource": "b", "rank": 4, "review": False},
+                {
+                    "read": "ok",
+                    "resource": "b",
+                    "rank": 4,
+                    "review": False,
+                    "asset": "DSM",
+                    "valid_pixels": 0,
+                },
             ],
         }
     ]
@@ -35,6 +42,7 @@ def test_public_audit() -> None:
         "host_not_allowed",
     }
     assert [i["resource"] for i in report["manual_review"]] == ["a"]
+    assert report["decisions"][0]["reason"] == "raster_asset_and_pixels"
 
 
 def test_catalog_scope() -> None:
