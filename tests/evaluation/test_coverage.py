@@ -1,5 +1,6 @@
 """Offline checks for the distribution audit."""
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -22,7 +23,14 @@ def test_public_audit() -> None:
                 {"read": "skipped", "host": HOST},
                 {"read": "skipped", "host": HOST, "skip_reason": "too_large"},
                 {"read": "ok", "resource": "a", "rank": 3, "review": None},
-                {"read": "ok", "resource": "b", "rank": 4, "review": False},
+                {
+                    "read": "ok",
+                    "resource": "b",
+                    "rank": 4,
+                    "review": False,
+                    "asset": "DSM",
+                    "valid_pixels": 0,
+                },
             ],
         }
     ]
@@ -34,6 +42,7 @@ def test_public_audit() -> None:
         "host_not_allowed",
     }
     assert [i["resource"] for i in report["manual_review"]] == ["a"]
+    assert report["decisions"][0]["reason"] == "raster_asset_and_pixels"
 
 
 def test_catalog_scope() -> None:
@@ -46,7 +55,7 @@ def test_catalog_scope() -> None:
     assert exclusion(url, "geojson", terms) is None
     assert exclusion(url, "geojson", {"private": True}) == "access_restricted"
     assert exclusion(url, "geojson", {"charge": "有償"}) == "access_restricted"
-    assert exclusion(url, "gpkg", {}) == "not_plain_geojson"
+    assert exclusion(url, "gpkg", {}) == "format_mismatch"
     assert exclusion(url._replace(query="x"), "geojson", {}) == "not_direct"
     assert (
         exclusion(
@@ -114,7 +123,7 @@ def test_park_review_from_geojson_bytes() -> None:
         {"type":"Feature","properties":{"Name":"烏ヶ森公園"},
          "geometry":{"type":"Point","coordinates":[139.96,36.89]}}
     ]}""".encode()
-    runtime = distributions.GeoJSONRuntime(uri, body)
+    runtime = distributions.VectorRuntime(uri, body)
     resource = Mock()
     resource.provenance.resource_identifier = "unknown"
     frame = runtime.read_dataframe(uri)
@@ -243,3 +252,100 @@ def test_evaluation_rejects_oversized_and_direct_storage_before_download(
     connect.assert_not_called()
     direct.open.assert_not_called()
     assert [r["skip_reason"] for r in run["results"]] == ["too_large", "redirect_only"]
+
+
+@pytest.mark.parametrize(
+    "fmt,ext", [("shapefile", "zip"), ("kml", "kml"), ("gpkg", "gpkg")]
+)
+def test_direct_vector_scope(fmt: str, ext: str) -> None:
+    url = urlsplit(
+        f"https://{HOST}/ckan/dataset/x/resource/9acb8fe5-0665-4146-ba77-847d02cd9e4e/download/data.{ext}"
+    )
+    assert exclusion(url, fmt, {}) is None
+    assert exclusion(url, "geojson", {}) == "format_mismatch"
+    assert exclusion(url, fmt, {"private": True}) == "access_restricted"
+
+
+def test_feature_probe() -> None:
+    body = b'{"type":"Feature","properties":{"value":3},"geometry":{"type":"Point","coordinates":[140,36]}}'
+    uri = "https://example.org/a.geojson"
+    assert distributions.prepare_vector(uri, body) == (body, None)
+    with pytest.raises(ValueError):
+        distributions.prepare_vector(uri, b'{"type":"Point"}')
+    pytest.importorskip("geopandas")
+    pytest.importorskip("pyogrio")
+    frame = distributions.VectorRuntime(uri, body).read_dataframe(uri)
+    assert frame["value"].tolist() == [3]
+    assert frame.geometry.x.tolist() == [140]
+
+
+def test_archive_selection_and_limits(monkeypatch: pytest.MonkeyPatch) -> None:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    def archive(*names: str) -> bytes:
+        stream = BytesIO()
+        with ZipFile(stream, "w") as zip_file:
+            for name in names:
+                zip_file.writestr(name, b"part")
+        return stream.getvalue()
+
+    parts = ("nested/a.SHP", "nested/a.shx", "nested/a.dbf")
+    prepare = distributions.single_shapefile
+    body, reason = prepare(archive(*parts, "../extra.txt", "other.dbf"))
+    assert reason is None
+    with ZipFile(BytesIO(body)) as cleaned:
+        assert set(cleaned.namelist()) == {"data.shp", "data.shx", "data.dbf"}
+    assert prepare(archive(*parts, "b.shp"))[1] == "ambiguous_shapefile"
+    assert prepare(archive(*parts, "nested/a.DBF"))[1] == "ambiguous_shapefile"
+    assert prepare(archive("a.shp", "a.shx", "b.dbf"))[1] == "incomplete_shapefile"
+    monkeypatch.setattr(distributions, "ARCHIVE_LIMIT", 11)
+    assert prepare(archive(*parts))[1] == "archive_limit"
+
+
+def test_reject_unexpected_vector_content() -> None:
+    prepare = distributions.prepare_vector
+    assert prepare("a.kml", b"<!DOCTYPE kml><kml/>")[1] == "external_xml"
+    assert prepare("a.kml", b"<kml><NetworkLink/></kml>")[1] == "unsupported_kml"
+    with pytest.raises(ValueError):
+        prepare("a.gpkg", b"SQLite format 3\x00")
+    runtime = distributions.VectorRuntime("https://example.org/a.zip", b"")
+    with pytest.raises(ValueError):
+        runtime.read_dataframe("/vsizip//vsicurl/https://example.org/b.zip")
+
+
+def test_native_vector_probes(tmp_path: Path) -> None:
+    from importlib import import_module
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    pytest.importorskip("geopandas")
+    pytest.importorskip("pyogrio")
+    gpd = import_module("geopandas")
+    frame = gpd.GeoDataFrame(
+        {"name": ["park"]}, geometry=gpd.points_from_xy([140], [36]), crs=4326
+    )
+    frame.to_file(tmp_path / "park.shp")
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        for file in tmp_path.iterdir():
+            archive.write(file, "sub/" + file.name)
+    path = tmp_path / "park.gpkg"
+    frame.to_file(path, layer="parks")
+    kml = b'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><Point><coordinates>140,36</coordinates></Point></Placemark></Document></kml>'
+    for name, body in [
+        ("park.zip", stream.getvalue()),
+        ("park.gpkg", path.read_bytes()),
+        ("park.kml", kml),
+    ]:
+        uri = "https://example.org/" + name
+        data, reason = distributions.prepare_vector(name, body)
+        assert reason is None
+        runtime = distributions.VectorRuntime(uri, data)
+        target = "/vsizip//vsicurl/" + uri if name.endswith(".zip") else uri
+        assert runtime.read_dataframe(target).geometry.x.tolist() == [140]
+    frame.to_file(path, layer="other")
+    assert (
+        distributions.prepare_vector(path.name, path.read_bytes())[1]
+        == "ambiguous_layer"
+    )

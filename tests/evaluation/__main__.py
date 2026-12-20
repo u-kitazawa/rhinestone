@@ -19,14 +19,16 @@ from urllib.parse import urlsplit
 
 import rhinestone as rs
 
+from .content import content_review
 from .distributions import (
     HOST,
     LIMIT,
     STORAGE_HOSTS,
     DownloadError,
-    GeoJSONRuntime,
+    VectorRuntime,
     download,
     exclusion,
+    prepare_vector,
 )
 
 Row = dict[str, Any]
@@ -165,7 +167,17 @@ def inspect_content(
     reason = "known_distribution" if verdict else "insufficient_evidence"
     if verdict is False:
         reason = "outside_area" if compatible else "incompatible_geometry"
-    elif verdict is None and case["id"] == "park" and bounds:
+    elif verdict is None and bounds:
+        decision = content_review(
+            case,
+            resource.provenance.resource_identifier,
+            resource.provenance.dataset_identifier,
+            frame,
+            bounds,
+        )
+        if decision is not None:
+            verdict, reason, evidence["evidence_rows"] = decision
+    if verdict is None and case["id"] == "park" and bounds:
         west, south, east, north = map(float, case["bbox"].split())
         x1, y1, x2, y2 = bounds
         if west <= x1 <= x2 <= east and south <= y1 <= y2 <= north:
@@ -265,7 +277,11 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
                     item["skip_reason"] = reason
                     continue
                 item["bytes"] = len(body)
-                runtime = GeoJSONRuntime(r.uri, body)
+                body, reason = prepare_vector(url.path, body)
+                if reason:
+                    item["skip_reason"] = reason
+                    continue
+                runtime = VectorRuntime(r.uri, body)
             item.update(inspect_content(r, query, case, runtime))
             item["read"] = "ok"
         except Exception as exc:
@@ -375,7 +391,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="geojson-parks-v5"
+                        environment=env, hosts=args.host, policy="vector-content-v8"
                     )
                     if args.public:
                         for item in run["results"]:

@@ -12,6 +12,7 @@ Row = dict[str, Any]
 def audit(runs: list[Row]) -> Row:
     counts: Counter[tuple[str, ...]] = Counter()
     pending: list[Row] = []
+    decisions: list[Row] = []
     for run in runs:
         for item in run["results"]:
             state = item["read"]
@@ -29,19 +30,40 @@ def audit(runs: list[Row]) -> Row:
                 state,
                 reason,
             ] += 1
-            if state == "ok" and item["review"] is None:
+            if state != "ok":
+                continue
+            reason = item.get("review_reason")
+            if reason is None:
+                if item["review"] is None:
+                    reason = "insufficient_evidence"
+                elif "valid_pixels" in item and "asset" in item:
+                    reason = "raster_asset_and_pixels"
+                else:
+                    reason = "unrecorded"
+            entry: Row = {
+                "case": run["case"]["id"],
+                "provider": run["provider"],
+                "resource": item.get("resource"),
+                "rank": item["rank"],
+                "reason": reason,
+                "rows": item.get("rows"),
+            }
+            if item["review"] is None:
                 pending.append(
-                    {
-                        "case": run["case"]["id"],
-                        "provider": run["provider"],
-                        "resource": item.get("resource"),
-                        "rank": item["rank"],
-                        "reason": item.get("review_reason", "insufficient_evidence"),
-                        "rows": item.get("rows"),
-                        "park_name_matches": item.get("park_name_matches"),
-                        "geometry": item.get("geometry"),
-                        "bounds_wgs84": item.get("bounds_wgs84"),
-                    }
+                    dict(
+                        entry,
+                        park_name_matches=item.get("park_name_matches"),
+                        geometry=item.get("geometry"),
+                        bounds_wgs84=item.get("bounds_wgs84"),
+                    )
+                )
+            else:
+                decisions.append(
+                    dict(
+                        entry,
+                        review=item["review"],
+                        evidence_rows=item.get("evidence_rows"),
+                    )
                 )
     fields = ("provider", "host", "format", "read", "reason")
     return {
@@ -49,6 +71,7 @@ def audit(runs: list[Row]) -> Row:
             dict(zip(fields, key), count=n) for key, n in sorted(counts.items())
         ],
         "manual_review": pending,
+        "decisions": decisions,
         "read_seconds": sum(
             i.get("read_seconds", 0) for r in runs for i in r["results"]
         ),
