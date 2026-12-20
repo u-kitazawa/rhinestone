@@ -32,20 +32,22 @@ uv run python -m tests.evaluation /tmp/parks.jsonl --score
 - 上位10件に一致があれば hit、正常0件または全件不一致なら miss、その他は unknown。未判定を除外して精度を水増ししない。判定完了後に hit / (hit + miss)、matched / returned を比較する。
 - レイヤー検査は GeoPackage と ZIP 内の GeoPackage で urban 10件の属性・形状を直接読み込みと比較する。未指定時は sports 5件、存在しない名前ではエラーになることも確認する。
 
+## 読み込み範囲と判定根拠の監査
+
+`--host www.geospatial.jp` で[利用約款](https://front.geospatial.jp/about/)と配布条件を考慮し、CC BY・CC0の許可表に一致するHTTPSのGeoJSONを検査する。CKANの配布パス、拡張子、形式を照合する。クエリ付きの元URL、ZIP、8 MiB超は除外する。配布メタデータのサイズ、HTTPのContent-Length、受信バイト数の順に上限を確認する。
+
+週次評価では `--host gsic-opendata.s3.amazonaws.com` も指定する。上記のG空間情報センターからこのバケットへのHTTPS 302転送だけを1回許可する。転送先は `/ckan/resources/{配布ID}/{ファイル名}` に限定し、元URLと同じIDとファイル名を要求する。バケットへの直接指定や再転送は許可しない。署名付きURLを記録せず、HTTPエラーは応答コードだけを記録する。各リクエストの前に1秒待ち、直列に取得する。複数の検索に現れる同一配布も順位ごとに計測する。取得済みバイト列をPyogrioへ渡すため、GDALのリモートアクセス経路は評価しない。
+
+那須塩原市の公園検索では、既知の都市整備の2件に加え、[市の都市公園一覧](https://www.city.nasushiobara.tochigi.jp/soshikikarasagasu/hozen/koen/3543.html)の1〜10、21、22（括弧内の名称）、43、44番と照合する。「公園名」「名称」「Name」の順で列を選び、前後の空白を除く。全行の名称が一致し、全地物が空でない対象種別で市の矩形内に収まる場合だけ追加で一致とする。一部の名称だけが一致した場合は `partial_park_names` として保留し、`park_name_matches` に一致行数を残す。共有記録には属性値を保存しない。条件を変える場合は `policy` を更新する。
+
+`python -m tests.evaluation.audit results/report.jsonl > results/audit.json` で通信せず再集計できる。週次・手動評価ではこの `audit.json` もArtifactに保存する。`coverage` は提供元・ホスト・形式・読込状態・理由別の延べ件数、`manual_review` は読込済み未判定の配布IDと根拠、`read_seconds` は待機を含む読込処理時間の合計。旧記録で許可外ホストと確認できない未読は unrecorded にする。
+
 ## GitHub Actionsでの定期評価
 
 [Real data evaluation](../../.github/workflows/evaluation.yml) は毎週日曜04:17（日本時間）にデフォルトブランチで起動する。手動で実行する場合は Actions → Real data evaluation → Run workflow でブランチを選ぶ。通常のpush・PRでは起動しない。
 
-ネイティブドライバーでレイヤー検査を行った後、全57検索を実行する。那須塩原市・JAXAに加え、下記の条件でG空間情報センターも読み込む。他の配布元の結果は未読として記録する。検索のステップは120分で打ち切る。提供元のエラーや個々の読込失敗は評価結果に含め、ワークフローの成功は測定処理の完了を示す。
+ネイティブドライバーでレイヤー検査を行った後、全57検索を実行する。那須塩原市・JAXAに加え、上記の条件でG空間情報センターも読み込む。他の配布元の結果は未読として記録する。検索のステップは120分で打ち切る。提供元のエラーや個々の読込失敗は評価結果に含め、ワークフローの成功は測定処理の完了を示す。
 
 実行画面のSummaryに全体・提供元別の数値を表示する。同一ブランチの前回成功時とシナリオ・検索条件・対象ホスト・採点条件が一致すれば差分も表示する。初回や前回の成果物が期限切れの場合は今回の値のみ。再実行時はその実行番号より前の成功分を参照する。
 
-Artifact `evaluation` は30日保存する。通常は `summary.md`、`report.jsonl`、`audit.json` を含み、中断時は書き込み済みの結果を可能な範囲で保存する。共有用の `--public` はパス、タイトル、列名を省く。配布ID、ホスト、検索条件、読み込み結果は残る。
-
-## 読み込み範囲と判定根拠の監査
-
-`--host www.geospatial.jp` は[利用約款](https://front.geospatial.jp/about/)と個別の配布条件を考慮し、ライセンスがCC BY・CC0の許可表に一致するHTTPSの直接配布GeoJSONだけを対象とする。CKANのダウンロードパス、拡張子、形式を照合し、クエリ付きURL、転送、ZIP、8 MiB超は除外する。HTTPエラーは応答コードのみを記録する。1件ごとに1秒待ち、直列に取得する。同じ配布物が複数の検索に現れる場合も順位ごとに計測する。取得済みのバイト列を注入したRuntimeで読み込むため、GDALのリモートアクセス経路は検証しない。初回評価の未読124件中、形式上の候補は90件。実際の対象件数はURLとライセンスに依存する。
-
-`python -m tests.evaluation.audit results/report.jsonl > results/audit.json` で通信せずに再集計できる。CIでも同じファイルを保存する。`coverage` は提供元・ホスト・形式・読込状態・理由別の延べ件数、`manual_review` は読込済み未判定の配布IDと根拠、`read_seconds` は待機を含む読込処理時間の合計。旧記録で許可外ホストと確認できない未読は unrecorded にする。
-
-那須塩原市の公園検索では、従来の判定に加え、[市の都市公園一覧](https://www.city.nasushiobara.tochigi.jp/soshikikarasagasu/hozen/koen/3543.html)の先頭10名称と21番の烏ヶ森公園を照合する。全行の名称（「公園名」「名称」「Name」の優先順で選び、前後の空白を除く）が登録名に完全一致し、全地物が空でない対象種別で市の矩形内に収まる場合だけ追加で一致とする。未収録名や属性不足は保留する。共有記録には属性値を保存しない。条件変更時は policy を更新し、別条件の結果と差分を取らない。
+Artifact `evaluation` は30日保存する。通常は `summary.md` と `report.jsonl` を含み、中断時は書き込み済みの結果を可能な範囲で保存する。共有用の `--public` はパス、タイトル、列名を省く。配布ID、ホスト、検索条件、読み込み結果は残る。

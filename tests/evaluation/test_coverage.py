@@ -199,3 +199,29 @@ def test_mixed_park_features_stay_unjudged() -> None:
         ]
     )
     assert report["manual_review"][0]["park_name_matches"] == 4
+
+
+def test_evaluation_rejects_oversized_and_direct_storage_before_download() -> None:
+    from unittest.mock import Mock
+
+    import rhinestone as rs
+
+    from .__main__ import evaluate, queries, scenarios
+
+    case = scenarios()[0]
+    query = queries(case)[0]
+    large, direct = Mock(), Mock()
+    large.uri = f"https://{HOST}/ckan/dataset/a/resource/b/download/c.geojson"
+    large.format = "geojson"
+    large.metadata.raw = {"license_id": "cc-by"}
+    large.provenance.raw = {"resource": {"size": LIMIT + 1}}
+    direct.uri = f"https://{distributions.STORAGE}/ckan/resources/b/c.geojson"
+    results = rs.SearchResults({"p": (large, direct)})
+    with (
+        patch.object(rs, "search", return_value=results),
+        patch.object(distributions, "HTTPSConnection") as connect,
+    ):
+        run = evaluate(case, query, [HOST, distributions.STORAGE])
+    connect.assert_not_called()
+    direct.open.assert_not_called()
+    assert [r["skip_reason"] for r in run["results"]] == ["too_large", "redirect_only"]
