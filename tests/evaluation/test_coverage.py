@@ -243,3 +243,28 @@ def test_evaluation_rejects_oversized_and_direct_storage_before_download(
     connect.assert_not_called()
     direct.open.assert_not_called()
     assert [r["skip_reason"] for r in run["results"]] == ["too_large", "redirect_only"]
+
+
+@pytest.mark.parametrize(
+    "fmt,ext", [("shapefile", "zip"), ("kml", "kml"), ("gpkg", "gpkg")]
+)
+def test_direct_vector_scope(fmt: str, ext: str) -> None:
+    url = urlsplit(
+        f"https://{HOST}/ckan/dataset/x/resource/9acb8fe5-0665-4146-ba77-847d02cd9e4e/download/data.{ext}"
+    )
+    assert exclusion(url, fmt, {}) is None
+    assert exclusion(url, "geojson", {}) == "format_mismatch"
+    assert exclusion(url, fmt, {"private": True}) == "access_restricted"
+
+
+def test_feature_probe() -> None:
+    body = b'{"type":"Feature","properties":{"value":3},"geometry":{"type":"Point","coordinates":[140,36]}}'
+    uri = "https://example.org/a.geojson"
+    assert distributions.prepare_vector(uri, body) == (body, None)
+    with pytest.raises(ValueError):
+        distributions.prepare_vector(uri, b'{"type":"Point"}')
+    pytest.importorskip("geopandas")
+    pytest.importorskip("pyogrio")
+    frame = distributions.VectorRuntime(uri, body).read_dataframe(uri)
+    assert frame["value"].tolist() == [3]
+    assert frame.geometry.x.tolist() == [140]
