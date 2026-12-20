@@ -712,3 +712,68 @@ def test_cross_ckan_documented_search_example_executes(
     assert results[0].discovery is not None
     assert len(calls) == 1
     assert calls[0]["rows"] == 10
+
+
+@pytest.mark.parametrize(
+    ("facets", "partial"),
+    [
+        ({"facet_fields": {"res_format": ["CSV", 5, "PDF", 1]}}, True),
+        ({"facet_fields": {"res_format": ["CSV", 5, "SHP", 1]}}, False),
+        ({"facet_fields": {"res_format": ["CSV"]}}, False),
+        ({"facet_fields": {"res_format": ["CSV", True]}}, False),
+        ({"facet_fields": {"res_format": []}}, False),
+        ({"facet_fields": {}}, False),
+        ({"facet_fields": {"res_format": "CSV"}}, False),
+        ({}, False),
+        (None, False),
+    ],
+)
+def test_cross_ckan_format_facets_and_mime_only_fallback(
+    monkeypatch: pytest.MonkeyPatch, facets: dict[str, Any] | None, partial: bool
+) -> None:
+    calls: list[int] = []
+
+    def get_json(url: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        start = params.get("start", 0)
+        calls.append(start)
+        resource = {
+            "id": "r",
+            "url": "https://example.org/r",
+            "mimetype": "application/geo+json",
+        }
+        packages: list[dict[str, Any]] = (
+            [{"id": "p", "resources": [resource]}]
+            if start
+            else [{"id": "skip", "resources": []}] * 10
+        )
+        return {
+            "success": True,
+            "result": {"count": 11, "results": packages, "facets": facets},
+        }
+
+    monkeypatch.setattr(_http, "get_json", get_json)
+    app = configure(
+        catalog=Catalog(tuple(p for p in BUILTIN if p.id == "search-ckan-jp"))
+    )
+    monkeypatch.setattr("rhinestone.api._default_application", lambda: app)
+    params: dict[str, Any] = dict(
+        text="人口", area="東京都", limit=10, format=(rhinestone.FormatPreset.PYOGRIO,)
+    )
+    results = rhinestone.search(**params, use_format_facets=True)
+    if partial:
+        assert not results and calls == [0]
+        assert [(d.reason, d.detail) for d in results.diagnostics] == [
+            ("partial_search", "no_matching_format_facet")
+        ]
+        calls.clear()
+        results = rhinestone.search(**params)
+    assert calls == [0, 10]
+    assert len(results) == 1 and not results.diagnostics
+    assert results[0].format == "geojson"
+
+
+def test_format_facet_option_validation() -> None:
+    with pytest.raises(ConfigValidationError, match="use_format_facets"):
+        SearchQuery(use_format_facets=cast(Any, 1))
+    with pytest.raises(TypeError, match="either query"):
+        rhinestone.search(SearchQuery(), use_format_facets=False)

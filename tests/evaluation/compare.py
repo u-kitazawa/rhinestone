@@ -22,7 +22,11 @@ def metrics(runs: list[Row]) -> dict[str, float | None]:
     return {
         "検索数": len(runs),
         "正常0件": search["empty"],
-        "検索障害等": len(runs) - search["ok"] - search["empty"],
+        "部分検索": search["partial_search"],
+        "検索障害等": len(runs)
+        - search["ok"]
+        - search["empty"]
+        - search["partial_search"],
         "中央値(s)": report["median_s"],
         "p95(s)": report["p95_s"],
         "候補": report["returned"],
@@ -49,7 +53,13 @@ def render(current: list[Row], previous: list[Row]) -> str:
         previous = []
     else:
         lines.append("括弧内は同じブランチの前回成功時からの増減です。")
-    lines.extend(["", "未読・未判定を不一致に含めません。時間は正常検索のみです。", ""])
+    lines.extend(
+        [
+            "",
+            "未読・未判定を不一致に含めません。時間は部分検索を含み、障害を除きます。",
+            "",
+        ]
+    )
     groups = {"全体": (current, previous)}
     for provider in sorted({r["provider"] for r in current}):
         groups[provider] = (

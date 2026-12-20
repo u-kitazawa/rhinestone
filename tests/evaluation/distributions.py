@@ -1,13 +1,15 @@
 """Bounded, serial downloads for the G-Spatial Information Center probe."""
 
 import json
+import re
 from http.client import HTTPSConnection
 from importlib import import_module
 from time import sleep
 from typing import Any
-from urllib.parse import SplitResult, quote
+from urllib.parse import SplitResult, quote, urlsplit
 
 HOST = "www.geospatial.jp"
+STORAGE = "gsic-opendata.s3.amazonaws.com"
 LIMIT = 8 * 1024 * 1024
 LICENSES = {
     "cc-by",
@@ -42,13 +44,31 @@ class DownloadError(OSError):
         super().__init__(f"HTTP {status}")
 
 
-def download(path: str) -> tuple[bytes, str | None]:
+def storage_path(path: str, location: str) -> str | None:
+    """Accept only the same CKAN resource and plain file in the observed bucket."""
+    match = re.fullmatch(
+        r"/ckan/dataset/[A-Za-z0-9_-]+/resource/([a-f0-9-]{36})/download/([A-Za-z0-9_-]+[.]geojson)",
+        path,
+    )
+    if not match or not location.startswith(f"https://{STORAGE}/"):
+        return None
+    target = urlsplit(location)
+    if target.fragment or target.path != f"/ckan/resources/{match[1]}/{match[2]}":
+        return None
+    return target.path + ("?" + target.query if target.query else "")
+
+
+def download(path: str, *, allow_storage: bool = False) -> tuple[bytes, str | None]:
+    return _get(HOST, quote(path, safe="/%:@!$&'()*+,;=-._~"), allow_storage)
+
+
+def _get(host: str, path: str, allow_storage: bool) -> tuple[bytes, str | None]:
     sleep(1)
-    conn = HTTPSConnection(HOST, timeout=30)
+    conn = HTTPSConnection(host, timeout=30)
     try:
         conn.request(
             "GET",
-            quote(path, safe="/%:@!$&'()*+,;=-._~"),
+            path,
             headers={
                 "Accept-Encoding": "identity",
                 "User-Agent": "Rhinestone-evaluation/1 (+https://github.com/u-kitazawa/rhinestone)",
@@ -56,6 +76,11 @@ def download(path: str) -> tuple[bytes, str | None]:
         )
         response = conn.getresponse()
         if 300 <= response.status < 400:
+            if allow_storage and response.status == 302:
+                target = storage_path(path, response.getheader("Location", ""))
+                if target:
+                    # Never record the signed URL or follow a second redirect.
+                    return _get(STORAGE, target, False)
             return b"", "redirect"
         if response.status != 200:
             raise DownloadError(response.status)

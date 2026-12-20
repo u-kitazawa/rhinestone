@@ -38,6 +38,7 @@ def audit(runs: list[Row]) -> Row:
                         "rank": item["rank"],
                         "reason": item.get("review_reason", "insufficient_evidence"),
                         "rows": item.get("rows"),
+                        "park_name_matches": item.get("park_name_matches"),
                         "geometry": item.get("geometry"),
                         "bounds_wgs84": item.get("bounds_wgs84"),
                     }

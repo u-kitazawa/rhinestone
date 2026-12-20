@@ -19,7 +19,15 @@ from urllib.parse import urlsplit
 
 import rhinestone as rs
 
-from .distributions import HOST, DownloadError, GeoJSONRuntime, download, exclusion
+from .distributions import (
+    HOST,
+    LIMIT,
+    STORAGE,
+    DownloadError,
+    GeoJSONRuntime,
+    download,
+    exclusion,
+)
 
 Row = dict[str, Any]
 RASTERS = {
@@ -83,9 +91,12 @@ def vector_review(
     return None
 
 
-def confirmed_parks(frame: Any) -> bool:
+def park_name_matches(frame: Any) -> int:
     # Conservative subset of the municipal register linked in README.md.
     names = {
+        "にしなすの運動公園",
+        "関谷南公園",
+        "塩原運動公園",
         "烏ヶ森公園",
         "黒磯公園",
         "那珂川河畔公園",
@@ -100,10 +111,14 @@ def confirmed_parks(frame: Any) -> bool:
     }
     column = next((c for c in ("公園名", "名称", "Name") if c in frame.columns), None)
     if column is None:
-        return False
+        return 0
+    return int(frame[column].astype("string").str.strip().isin(names).sum())
+
+
+def confirmed_parks(frame: Any) -> bool:
     return bool(
         len(frame)
-        and frame[column].astype("string").str.strip().isin(names).all()
+        and park_name_matches(frame) == len(frame)
         and frame.geometry.notna().all()
         and not frame.geometry.is_empty.any()
         and frame.geometry.geom_type.isin(["Point", "Polygon", "MultiPolygon"]).all()
@@ -146,6 +161,7 @@ def inspect_content(
     verdict = vector_review(
         case, resource.provenance.resource_identifier, compatible, bounds
     )
+    evidence: Row = {}
     reason = "known_distribution" if verdict else "insufficient_evidence"
     if verdict is False:
         reason = "outside_area" if compatible else "incompatible_geometry"
@@ -153,9 +169,14 @@ def inspect_content(
         west, south, east, north = map(float, case["bbox"].split())
         x1, y1, x2, y2 = bounds
         if west <= x1 <= x2 <= east and south <= y1 <= y2 <= north:
-            if confirmed_parks(frame):
+            matched = park_name_matches(frame)
+            evidence["park_name_matches"] = matched
+            if 0 < matched < len(frame):
+                reason = "partial_park_names"
+            elif confirmed_parks(frame):
                 verdict, reason = True, "municipal_park_names"
     return {
+        **evidence,
         "rows": len(frame),
         "geometry": shapes,
         "columns": list(frame.columns),
@@ -193,7 +214,12 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
             d.reason
             for d in results.diagnostics
             if d.reason
-            in {"provider_failure", "area_resolution_failed", "missing_required"}
+            in {
+                "provider_failure",
+                "area_resolution_failed",
+                "missing_required",
+                "partial_search",
+            }
         ),
         "ok" if results else "empty",
     )
@@ -219,13 +245,21 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
         started = perf_counter()
         try:
             runtime = None
+            if url.hostname == STORAGE:
+                item["skip_reason"] = "redirect_only"
+                continue
             if url.hostname == HOST:
                 license_id = r.metadata.raw.get("license_id") or r.metadata.license
                 reason = exclusion(url, r.format, license_id)
                 if reason:
                     item["skip_reason"] = reason
                     continue
-                body, reason = download(url.path)
+                raw = r.provenance.raw.get("resource", {})
+                size = raw.get("size")
+                if type(size) is int and size > LIMIT:
+                    item["skip_reason"] = "too_large"
+                    continue
+                body, reason = download(url.path, allow_storage=STORAGE in hosts)
                 if reason:
                     item["skip_reason"] = reason
                     continue
@@ -255,7 +289,9 @@ def summary(runs: list[Row]) -> Row:
         raise ValueError(
             "Only successfully read candidates can be judged with true/false"
         )
-    times = sorted(r["seconds"] for r in runs if r["status"] in ("ok", "empty"))
+    times = sorted(
+        r["seconds"] for r in runs if r["status"] in ("ok", "empty", "partial_search")
+    )
     items: list[Row] = [i for r in runs for i in r["results"]]
     hits = misses = 0
     for r in runs:
@@ -338,7 +374,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="geojson-parks-v2"
+                        environment=env, hosts=args.host, policy="geojson-parks-v3"
                     )
                     if args.public:
                         for item in run["results"]:

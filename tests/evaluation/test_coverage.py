@@ -118,3 +118,84 @@ def test_park_review_from_geojson_bytes() -> None:
     assert inspect_content(resource, {}, case, runtime)["review"] is False
     with pytest.raises(ValueError):
         runtime.read_dataframe(uri + ".zip")
+
+
+def test_only_follow_the_matching_storage_object_once() -> None:
+    from unittest.mock import Mock, call
+
+    key = "9acb8fe5-0665-4146-ba77-847d02cd9e4e"
+    path = f"/ckan/dataset/catalog/resource/{key}/download/01.geojson"
+    target = f"/ckan/resources/{key}/01.geojson?signature=example"
+    url = f"https://{distributions.STORAGE}{target}"
+    for invalid in (
+        url.replace("https:", "http:"),
+        url.replace(".com/", ".com.example/"),
+        url.replace("01.geojson", "02.geojson"),
+        url.replace(key, "other"),
+        url + "#fragment",
+        url.replace("01.geojson", "../01.geojson"),
+    ):
+        assert distributions.storage_path(path, invalid) is None
+
+    with (
+        patch.object(distributions, "HTTPSConnection") as connect,
+        patch.object(distributions, "sleep"),
+    ):
+        catalog, storage = Mock(), Mock()
+        connect.side_effect = [catalog, storage]
+        redirect = catalog.getresponse.return_value
+        redirect.status = 302
+        redirect.getheader.return_value = url
+        result = storage.getresponse.return_value
+        result.status, result.length = 200, 2
+        result.read.return_value = b"{}"
+        assert download(path, allow_storage=True) == (b"{}", None)
+        assert connect.call_args_list == [
+            call(HOST, timeout=30),
+            call(distributions.STORAGE, timeout=30),
+        ]
+        assert storage.request.call_args.args == ("GET", target)
+        result.read.assert_called_once_with(LIMIT + 1)
+        for status, expected in [(302, "redirect"), (200, "too_large")]:
+            connect.side_effect = [catalog, storage]
+            result.status, result.length = status, LIMIT + 1
+            assert download(path, allow_storage=True) == (b"", expected)
+        connect.side_effect = [catalog]
+        assert download(path) == (b"", "redirect")
+
+
+def test_mixed_park_features_stay_unjudged() -> None:
+    from unittest.mock import Mock
+
+    from .__main__ import inspect_content, scenarios
+
+    gpd = pytest.importorskip("geopandas")
+    frame = gpd.GeoDataFrame(
+        {
+            "名称": [
+                "那珂川河畔運動公園",
+                "那珂川河畔公園プール",
+                "にしなすの運動公園",
+                "塩原運動公園",
+                "関谷南公園",
+            ]
+        },
+        geometry=gpd.points_from_xy([139.95] * 5, [36.95] * 5),
+        crs=4326,
+    )
+    resource = Mock()
+    resource.open.return_value = frame
+    item = inspect_content(resource, {}, scenarios()[0], runtime=Mock())
+    assert item["review"] is None
+    assert item["review_reason"] == "partial_park_names"
+    assert item["park_name_matches"] == 4
+    report = audit(
+        [
+            {
+                "case": {"id": "park"},
+                "provider": "p",
+                "results": [dict(item, read="ok", rank=1)],
+            }
+        ]
+    )
+    assert report["manual_review"][0]["park_name_matches"] == 4
