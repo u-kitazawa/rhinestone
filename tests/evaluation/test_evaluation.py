@@ -190,3 +190,23 @@ def test_weekly_comparison(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert "| 検索障害等 | 0 (-1)" in delta
     old[0]["hosts"] = ["another.example"]
     assert "比較を省略" in render(runs, old)
+
+
+def test_partial_search_is_timed_but_not_a_miss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from .compare import metrics
+
+    case = scenarios()[0]
+    q = queries(case)[1]
+    diag = SearchDiagnostic(q["providers"][0], frozenset(), reason="partial_search")
+
+    def partial(**kwargs: Any) -> rs.SearchResults:
+        return rs.SearchResults({}, [diag])
+
+    monkeypatch.setattr(rs, "search", partial)
+    run = evaluate(case, q, [])
+    report = metrics([run])
+    assert report["部分検索"] == report["判定保留"] == 1
+    assert report["検索障害等"] == report["正常0件"] == 0
+    assert report["中央値(s)"] == run["seconds"]

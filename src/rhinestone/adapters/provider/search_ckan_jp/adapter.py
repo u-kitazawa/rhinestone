@@ -1,7 +1,8 @@
 """Discovery adapter for the Japanese cross-CKAN search service."""
 
 from collections import Counter, deque
-from typing import Any
+from collections.abc import Iterator, Mapping
+from typing import Any, cast
 
 from ...._uri import is_valid_http_authority
 from ....errors import (
@@ -19,6 +20,7 @@ from ....models import (
     SearchDiagnostic,
     SearchQuery,
 )
+from ....representations import canonical_format
 from ....resolution import resource_from_delivery
 from ....security import DestinationPolicy
 from ...knowledge._japan_administrative_areas import JAPAN_ADMINISTRATIVE_AREAS
@@ -76,33 +78,20 @@ class SearchCkanJpAdapter(ProviderAdapter):
             params["rows"] = min(100, max(10, query.limit))
         found: list[Resource] = []
         diagnostics: list[SearchDiagnostic] = []
-        start = 0
         seen: set[tuple[str | None, str | None, str | None, str | None, str | None]] = (
             set()
         )
-        while True:
-            page_params = dict(params)
-            if start:
-                page_params["start"] = start
-            response = self._request(f"{endpoint}/package_search", page_params)
-            if response.get("success") is not True:
-                raise ProviderResponseError("search.ckan.jp search was not successful")
-            result = self._object(response.get("result"), "search.ckan.jp result")
-            packages = package_objects(
-                result.get("results"), self.adapter_type, diagnostics
-            )
+        for packages, page_params in self._pages(
+            endpoint, params, diagnostics, query, found
+        ):
             batches: list[deque[Resource]] = []
             for package in packages:
                 if package is None:
                     continue
                 items: deque[Resource] = deque()
                 for item in self._package_results(
-                    package, endpoint, page_params, diagnostics
+                    package, endpoint, page_params, diagnostics, query
                 ):
-                    if query.format is not None and not self._matches_query_formats(
-                        item.formats, query
-                    ):
-                        continue
                     identity = (
                         optional_string(package.get("xckan_id"))
                         or optional_string(package.get("id")),
@@ -136,20 +125,75 @@ class SearchCkanJpAdapter(ProviderAdapter):
                     if items:
                         remaining.append(items)
                 batches = remaining
-            if query.limit is None:
-                return self._search_results(found, diagnostics)
+        return self._search_results(found, diagnostics)
+
+    def _pages(
+        self,
+        endpoint: str,
+        params: dict[str, Any],
+        diagnostics: list[SearchDiagnostic],
+        query: SearchQuery,
+        found: list[Resource],
+    ) -> Iterator[tuple[tuple[JsonObject | None, ...], dict[str, Any]]]:
+        # Fetch more datasets on subsequent requests without changing the
+        # round-robin groups or inspecting unused groups after reaching limit.
+        group_size: int | None = params.get("rows")
+        start = 0
+        while True:
+            page_params = dict(params)
+            if start:
+                page_params["start"] = start
+            response = self._request(f"{endpoint}/package_search", page_params)
+            if response.get("success") is not True:
+                raise ProviderResponseError("search.ckan.jp search was not successful")
+            result = self._object(response.get("result"), "search.ckan.jp result")
+            raw = result.get("results")
+            if group_size is None or not isinstance(raw, list):
+                packages = package_objects(raw, self.adapter_type, diagnostics)
+                yield packages, page_params
+                received = len(packages)
+            else:
+                entries = cast(list[Any], raw)
+                received = len(entries)
+                for offset in range(0, received, group_size):
+                    group = entries[offset : offset + group_size]
+                    yield (
+                        package_objects(group, self.adapter_type, diagnostics),
+                        page_params,
+                    )
+            if group_size is None:
+                return
             total = result.get("count")
             if type(total) is not int or total < 0:
                 raise ProviderResponseError(
                     "search.ckan.jp result count must be an integer"
                 )
-            if start + len(packages) >= total:
-                return self._search_results(found, diagnostics)
-            if not packages:
+            if start + received >= total:
+                return
+            if not received:
                 raise ProviderResponseError(
                     "search.ckan.jp result is empty before its declared count"
                 )
-            start += len(packages)
+            if (
+                start == 0
+                and not found
+                and query.use_format_facets
+                and query.format is not None
+                and _formats_absent(result, query)
+            ):
+                diagnostics.append(
+                    SearchDiagnostic(
+                        source_id=self.adapter_type,
+                        skipped_conditions=frozenset(),
+                        reason="partial_search",
+                        detail="no_matching_format_facet",
+                    )
+                )
+                return
+            start += received
+            remaining = total - start
+            batch_size = (100 // group_size) * group_size
+            params = {**params, "rows": max(group_size, min(batch_size, remaining))}
 
     def _package_results(
         self,
@@ -157,6 +201,7 @@ class SearchCkanJpAdapter(ProviderAdapter):
         endpoint: str,
         params: dict[str, Any],
         diagnostics: list[SearchDiagnostic] | None = None,
+        query: SearchQuery | None = None,
     ) -> tuple[Resource, ...]:
         diagnostics = [] if diagnostics is None else diagnostics
         package_id = optional_string(package.get("xckan_original_id"))
@@ -214,6 +259,14 @@ class SearchCkanJpAdapter(ProviderAdapter):
                         detail="invalid_resource_url",
                     )
                 )
+                continue
+            # Building immutable metadata copies the full catalog record for
+            # each delivery. Only do that for matching formats, after diagnostics.
+            if (
+                query is not None
+                and query.format is not None
+                and not self._matches_query_formats(frozenset({format_name}), query)
+            ):
                 continue
             metadata = Metadata(
                 title=title,
@@ -300,6 +353,28 @@ class SearchCkanJpAdapter(ProviderAdapter):
     def _matches_query_formats(formats: frozenset[str], query: SearchQuery) -> bool:
         requested = {value.value for value in query.expanded_formats}
         return bool(formats & requested) or (not formats and "unknown" in requested)
+
+
+def _formats_absent(result: JsonObject, query: SearchQuery) -> bool:
+    """Use only valid nonempty Solr field counts as a hint, never proof."""
+    facets = result.get("facets")
+    if not isinstance(facets, Mapping):
+        return False
+    fields = cast(JsonObject, facets).get("facet_fields")
+    if not isinstance(fields, Mapping):
+        return False
+    raw = cast(JsonObject, fields).get("res_format")
+    if not isinstance(raw, list):
+        return False
+    values = cast(list[Any], raw)
+    if not values or len(values) % 2:
+        return False
+    requested = {item.value for item in query.expanded_formats}
+    for name, count in zip(values[::2], values[1::2], strict=True):
+        fmt = canonical_format(name)
+        if fmt is None or type(count) is not int or count <= 0 or fmt in requested:
+            return False
+    return True
 
 
 _PREFECTURES = tuple(

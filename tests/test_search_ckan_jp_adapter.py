@@ -689,3 +689,84 @@ def test_search_ckan_jp_ignores_blank_resource_mimetype(mimetype: str | None) ->
     else:
         assert "media_type" not in csv.reference.parameters
         assert csv.access_plan.media_type is None
+
+
+def test_search_ckan_jp_batches_sparse_pages_without_reordering_resources() -> None:
+    calls: list[tuple[int, int]] = []
+    packages: list[Any] = [{"id": str(i), "resources": []} for i in range(121)]
+    for index in (10, 11, 20):
+        packages[index]["resources"] = [
+            {"id": name, "url": f"https://example.org/{name}.csv", "format": "CSV"}
+            for name in (f"{index}-a", f"{index}-b")
+        ]
+    # This invalid dataset belongs to a group beyond the requested limit.
+    packages[30] = None
+
+    def get_json(url: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        start, rows = params.get("start", 0), params["rows"]
+        calls.append((start, rows))
+        return {
+            "success": True,
+            "result": {
+                "count": len(packages),
+                "results": packages[start : start + rows],
+            },
+        }
+
+    results = SearchCkanJpAdapter(get_json=get_json).search(
+        SearchQuery(text="river", limit=5)
+    )
+    assert calls == [(0, 10), (10, 100)]
+    assert isinstance(results, tuple)
+    assert [item.provenance.resource_identifier for item in results] == [
+        "10-a",
+        "11-a",
+        "10-b",
+        "11-b",
+        "20-a",
+    ]
+    assert results[-1].discovery is not None
+    params = results[-1].discovery.provenance.query_parameters
+    assert (params["start"], params["rows"]) == (10, 100)
+
+
+def test_search_ckan_jp_exhausts_large_filtered_search_in_fewer_requests() -> None:
+    calls: list[tuple[int, int]] = []
+
+    def get_json(url: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        start, rows = params.get("start", 0), params["rows"]
+        calls.append((start, rows))
+        package = {
+            "id": "p",
+            "resources": [
+                {"id": "csv", "format": "CSV", "url": "https://example.org/data.csv"}
+            ],
+        }
+        return {
+            "success": True,
+            "result": {"count": 1342, "results": [package] * min(rows, 1342 - start)},
+        }
+
+    results = SearchCkanJpAdapter(get_json=get_json).search(
+        SearchQuery(text="人口", format=(Format.GEOJSON,), limit=10)
+    )
+    assert results == ()
+    assert calls == [(0, 10), *((i, 100) for i in range(10, 1310, 100)), (1310, 32)]
+
+
+def test_search_ckan_jp_filters_before_building_unmatched_deliveries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from rhinestone.adapters.provider.search_ckan_jp import adapter as module
+
+    def unexpected_delivery(**kwargs: Any) -> None:
+        pytest.fail("unmatched distributions must not build delivery metadata")
+
+    monkeypatch.setattr(module, "resource_from_delivery", unexpected_delivery)
+    response = fixture_json("search_ckan_jp/package_search.json")
+    response["result"]["results"][0]["resources"][1]["url"] = "https://[invalid"
+    adapter = SearchCkanJpAdapter(get_json=lambda url, params: response)
+    results = adapter.search(SearchQuery(text="river", format=(Format.KML,)))
+    assert isinstance(results, ProviderSearchResults)
+    assert not results
+    assert [d.detail for d in results.diagnostics] == ["invalid_resource_url"]

@@ -31,7 +31,12 @@ Provider選択はProvider固有の検索条件ではないため、Adapterへ投
 results = app.search(text="人口", limit=10)
 ```
 
-`text`、`area`、`bbox`、`time`、`format`、`limit`、`providers`をキーワードで指定できます。高度な用途では`SearchQuery`を渡すこともできます。
+`text`、`area`、`bbox`、`time`、`format`、`limit`、`providers`、`use_format_facets`をキーワードで指定できます。高度な用途では`SearchQuery`を渡すこともできます。
+
+search.ckan.jp の形式指定検索で速度を優先する場合は `use_format_facets=True` を指定できます。
+`results.diagnostics` に `reason="partial_search"` があれば、未確認の配布が残っています。
+既定値は `False` です。形式集計による打ち切りを行わず、MIME typeのみで判別できる配布も検索します。
+詳細は[横断CKAN検索](api/adapters/search-ckan-jp.md)を参照してください。
 
 - `providers`: `ProviderId` enumまたは独自Provider ID文字列の配列（list / tuple）
 - `text`: 空白だけではない`str`、または未指定を表す`None`

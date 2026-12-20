@@ -362,6 +362,7 @@ class Rhinestone:
         format: tuple[Format | FormatPreset, ...] | None = None,
         limit: int | None = None,
         providers: Sequence[ProviderId | str] | None = None,
+        use_format_facets: bool | None = None,
     ) -> SearchResults:
         """Search all configured searchable sources in configuration order.
 
@@ -372,6 +373,7 @@ class Rhinestone:
             bbox: ``(west, south, east, north)`` geographic bounding box.
             time: ``(start, end)`` datetime interval; either endpoint may be
                 ``None``.
+            use_format_facets: Opt into early stopping based on catalog format counts.
             limit: Non-negative result limit passed to capable sources.
             providers: Provider IDs to search. None uses all configured Providers;
                 an empty array searches none. Catalog order is preserved.
@@ -387,7 +389,16 @@ class Rhinestone:
             TypeError: If both ``query`` and shorthand search parameters are
                 supplied.
         """
-        supplied_parameters = (text, area, bbox, time, format, limit, providers)
+        supplied_parameters = (
+            text,
+            area,
+            bbox,
+            time,
+            format,
+            limit,
+            providers,
+            use_format_facets,
+        )
         if query is not None and any(
             parameter is not None for parameter in supplied_parameters
         ):
@@ -401,6 +412,9 @@ class Rhinestone:
                 format=format,
                 limit=limit,
                 providers=providers,
+                use_format_facets=False
+                if use_format_facets is None
+                else use_format_facets,
             )
         else:
             query_type = type(cast(object, query))
@@ -479,6 +493,7 @@ def search(
     format: tuple[Format | FormatPreset, ...] | None = None,
     limit: int | None = None,
     providers: Sequence[ProviderId | str] | None = None,
+    use_format_facets: bool | None = None,
 ) -> SearchResults:
     """Search the built-in catalog without explicit application setup.
 
@@ -495,4 +510,5 @@ def search(
         format=format,
         limit=limit,
         providers=providers,
+        use_format_facets=use_format_facets,
     )
