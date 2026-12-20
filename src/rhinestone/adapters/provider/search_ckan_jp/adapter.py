@@ -1,7 +1,8 @@
 """Discovery adapter for the Japanese cross-CKAN search service."""
 
 from collections import Counter, deque
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, cast
 
 from ...._uri import is_valid_http_authority
 from ....errors import (
@@ -76,33 +77,18 @@ class SearchCkanJpAdapter(ProviderAdapter):
             params["rows"] = min(100, max(10, query.limit))
         found: list[Resource] = []
         diagnostics: list[SearchDiagnostic] = []
-        start = 0
         seen: set[tuple[str | None, str | None, str | None, str | None, str | None]] = (
             set()
         )
-        while True:
-            page_params = dict(params)
-            if start:
-                page_params["start"] = start
-            response = self._request(f"{endpoint}/package_search", page_params)
-            if response.get("success") is not True:
-                raise ProviderResponseError("search.ckan.jp search was not successful")
-            result = self._object(response.get("result"), "search.ckan.jp result")
-            packages = package_objects(
-                result.get("results"), self.adapter_type, diagnostics
-            )
+        for packages, page_params in self._pages(endpoint, params, diagnostics):
             batches: list[deque[Resource]] = []
             for package in packages:
                 if package is None:
                     continue
                 items: deque[Resource] = deque()
                 for item in self._package_results(
-                    package, endpoint, page_params, diagnostics
+                    package, endpoint, page_params, diagnostics, query
                 ):
-                    if query.format is not None and not self._matches_query_formats(
-                        item.formats, query
-                    ):
-                        continue
                     identity = (
                         optional_string(package.get("xckan_id"))
                         or optional_string(package.get("id")),
@@ -136,20 +122,54 @@ class SearchCkanJpAdapter(ProviderAdapter):
                     if items:
                         remaining.append(items)
                 batches = remaining
-            if query.limit is None:
-                return self._search_results(found, diagnostics)
+        return self._search_results(found, diagnostics)
+
+    def _pages(
+        self, endpoint: str, params: dict[str, Any], diagnostics: list[SearchDiagnostic]
+    ) -> Iterator[tuple[tuple[JsonObject | None, ...], dict[str, Any]]]:
+        # Fetch more datasets on subsequent requests without changing the
+        # round-robin groups or inspecting unused groups after reaching limit.
+        group_size: int | None = params.get("rows")
+        start = 0
+        while True:
+            page_params = dict(params)
+            if start:
+                page_params["start"] = start
+            response = self._request(f"{endpoint}/package_search", page_params)
+            if response.get("success") is not True:
+                raise ProviderResponseError("search.ckan.jp search was not successful")
+            result = self._object(response.get("result"), "search.ckan.jp result")
+            raw = result.get("results")
+            if group_size is None or not isinstance(raw, list):
+                packages = package_objects(raw, self.adapter_type, diagnostics)
+                yield packages, page_params
+                received = len(packages)
+            else:
+                entries = cast(list[Any], raw)
+                received = len(entries)
+                for offset in range(0, received, group_size):
+                    group = entries[offset : offset + group_size]
+                    yield (
+                        package_objects(group, self.adapter_type, diagnostics),
+                        page_params,
+                    )
+            if group_size is None:
+                return
             total = result.get("count")
             if type(total) is not int or total < 0:
                 raise ProviderResponseError(
                     "search.ckan.jp result count must be an integer"
                 )
-            if start + len(packages) >= total:
-                return self._search_results(found, diagnostics)
-            if not packages:
+            if start + received >= total:
+                return
+            if not received:
                 raise ProviderResponseError(
                     "search.ckan.jp result is empty before its declared count"
                 )
-            start += len(packages)
+            start += received
+            remaining = total - start
+            batch_size = (100 // group_size) * group_size
+            params = {**params, "rows": max(group_size, min(batch_size, remaining))}
 
     def _package_results(
         self,
@@ -157,6 +177,7 @@ class SearchCkanJpAdapter(ProviderAdapter):
         endpoint: str,
         params: dict[str, Any],
         diagnostics: list[SearchDiagnostic] | None = None,
+        query: SearchQuery | None = None,
     ) -> tuple[Resource, ...]:
         diagnostics = [] if diagnostics is None else diagnostics
         package_id = optional_string(package.get("xckan_original_id"))
@@ -214,6 +235,14 @@ class SearchCkanJpAdapter(ProviderAdapter):
                         detail="invalid_resource_url",
                     )
                 )
+                continue
+            # Building immutable metadata copies the full catalog record for
+            # each delivery. Only do that for matching formats, after diagnostics.
+            if (
+                query is not None
+                and query.format is not None
+                and not self._matches_query_formats(frozenset({format_name}), query)
+            ):
                 continue
             metadata = Metadata(
                 title=title,
