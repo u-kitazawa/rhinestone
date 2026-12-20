@@ -245,6 +245,8 @@ class SearchCkanJpAdapter(ProviderAdapter):
                 },
             }
             media_type = optional_string(resource.get("mimetype"))
+            if media_type is not None and not media_type.strip():
+                media_type = None
             if media_type is not None:
                 target_parameters["media_type"] = media_type
             target_metadata = Metadata(
