@@ -12,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: park-audit-${{ github.ref }}
+  group: evaluation-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -40,24 +40,42 @@ jobs:
         run: |
           uv sync --dev --locked
           uv pip install pyogrio==0.13.0 geopandas==1.2.1 rasterio==1.5.2
-      - name: Check evidence for municipal park candidates
+      - name: Check explicit layer selection with native drivers
         run: |
-          uv run ruff format --diff tests/evaluation || true
-          uv run pyright tests/evaluation || true
-          .venv/bin/python - <<'PYTHON'
-          from tests.evaluation.__main__ import scenarios, queries, rs
-          from urllib.parse import urlsplit
-          import pyogrio
-          case = scenarios()[0]
-          from hashlib import sha256
-          register = ['680664cead54e09d', '32232304d176d044', '7a39373282491576', '7738e4fdb1cd67e6', '8fbc0c51d2bf519f', 'a62075a37f8f8f6c', '08ad029bbcfa5b5a', '999a616fe2716218', 'e9244149f33187a4', '2317096896e04624', '3f650694fdb1ca55', '5450da94b8a86be2', 'f8996b99e883f8e8', 'd3d53a9bd9657fff', '41e84701c09ac430', 'cebb3d71031cd37a', '32d5c76167b6c4b6', '1162ed51b8d7a521', 'ee5f6217ed7578eb', 'a9fa2e11a7a2b505', '6f13262c95a37ecc', '051d9ed2371e32e9', '6fd72be13eb54fed', '6c381d3b2c5be22b', 'c1a68ad4c91f4c2c', 'd9efdc93a16892f1', '606f9e443b3f8875', 'ceea226c056092da', '52d632684ad275c3', '67317f76df245abe', 'd94dffa251351878', '34538376d2ab95fe', '49a9ca9854124ea4', '9116c88a5e980b62', '217960d42584a5cc', 'd324d44cd7322b27', '223dbc99e1152bb7', 'b0a0d3b5bb954e4d', '510a35410b68affc', '5228465ea3a43b11', 'cb7547316fcbec4a', '747eaebd4931e0c7', 'cd0df63d1c0a8536', 'dd27dc9da06c9438', 'ef41214c0c188318']
-          def key(name):
-              return sha256(name.encode()).hexdigest()[:16]
-          known = {n:i for i,n in enumerate(register)}
-          for r in rs.search(**queries(case)[1]):
-              if urlsplit(r.uri).netloc != "nasu-ckan.s3.amazonaws.com" or not r.uri.startswith("https://"):
-                  continue
-              f = r.open("pyogrio",runtime=pyogrio)
-              names = f["名称" if "名称" in f else "Name"].astype(str).str.strip()
-              print(r.provenance.resource_identifier, [known.get(key(n), "other_park" if n.endswith("公園") else "other") for n in names])
-          PYTHON
+          .venv/bin/python -c "import geopandas, pyogrio, rasterio"
+          .venv/bin/python -m pytest tests/evaluation --no-cov -rx
+      - name: Run all 57 searches and read trusted distributions
+        timeout-minutes: 120
+        run: |
+          mkdir -p results
+          .venv/bin/python -m tests.evaluation results/report.jsonl --public \
+            --host www.geospatial.jp --host nasu-ckan.s3.amazonaws.com \
+            --host s3.ap-northeast-1.wasabisys.com
+          .venv/bin/python -m tests.evaluation.audit results/report.jsonl > results/audit.json
+      - name: Find previous successful run on this branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/evaluation.yml/runs" \
+            -f branch="$GITHUB_REF_NAME" -f status=success -F per_page=100 \
+            --jq "[.workflow_runs[] | select(.run_number < $GITHUB_RUN_NUMBER)] | max_by(.run_number) | .id // empty")
+          if [[ -n "$previous" ]]; then
+            if gh run download "$previous" -n evaluation -D downloaded && [[ -s downloaded/report.jsonl ]]; then
+              mv downloaded previous
+              echo "Previous run: [$previous]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::Previous artifact unavailable. Publishing current values only."
+            fi
+          fi
+      - name: Compare measurements
+        shell: bash
+        run: |
+          .venv/bin/python -m tests.evaluation.compare results/report.jsonl previous/report.jsonl | tee results/summary.md
+          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evaluation
+          path: results/
+          retention-days: 30
+          overwrite: true

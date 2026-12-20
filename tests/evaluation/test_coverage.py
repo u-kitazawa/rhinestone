@@ -51,6 +51,13 @@ def test_download_limits() -> None:
         patch.object(distributions, "sleep"),
     ):
         response = connect.return_value.getresponse.return_value
+        response.status = 403
+        with pytest.raises(distributions.DownloadError, match="HTTP 403"):
+            download("/公園.geojson")
+        assert (
+            connect.return_value.request.call_args.args[1]
+            == "/%E5%85%AC%E5%9C%92.geojson"
+        )
         response.status = 302
         assert download("/a") == (b"", "redirect")
         response.status = 200
@@ -74,3 +81,10 @@ def test_municipal_names() -> None:
     frame["公園名"] = ["公園駐車場"]
     assert not confirmed_parks(frame)
     assert not confirmed_parks(frame.drop(columns=["公園名"]))
+
+    for column in ("名称", "Name"):
+        renamed = frame.rename(columns={"公園名": column})
+        renamed[column] = [" 烏ヶ森公園 "]
+        assert confirmed_parks(renamed)
+        renamed[column] = [None]
+        assert not confirmed_parks(renamed)

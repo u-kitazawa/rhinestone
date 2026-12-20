@@ -5,7 +5,7 @@ from http.client import HTTPSConnection
 from importlib import import_module
 from time import sleep
 from typing import Any
-from urllib.parse import SplitResult
+from urllib.parse import SplitResult, quote
 
 HOST = "www.geospatial.jp"
 LIMIT = 8 * 1024 * 1024
@@ -36,16 +36,29 @@ def exclusion(url: SplitResult, fmt: str | None, license_id: str | None) -> str 
     return None
 
 
+class DownloadError(OSError):
+    def __init__(self, status: int) -> None:
+        self.status = status
+        super().__init__(f"HTTP {status}")
+
+
 def download(path: str) -> tuple[bytes, str | None]:
     sleep(1)
     conn = HTTPSConnection(HOST, timeout=30)
     try:
-        conn.request("GET", path, headers={"Accept-Encoding": "identity"})
+        conn.request(
+            "GET",
+            quote(path, safe="/%:@!$&'()*+,;=-._~"),
+            headers={
+                "Accept-Encoding": "identity",
+                "User-Agent": "Rhinestone-evaluation/1 (+https://github.com/u-kitazawa/rhinestone)",
+            },
+        )
         response = conn.getresponse()
         if 300 <= response.status < 400:
             return b"", "redirect"
         if response.status != 200:
-            raise OSError(f"HTTP {response.status}")
+            raise DownloadError(response.status)
         if response.length is not None and response.length > LIMIT:
             return b"", "too_large"
         body = response.read(LIMIT + 1)

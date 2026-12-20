@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 import rhinestone as rs
 
-from .distributions import HOST, GeoJSONRuntime, download, exclusion
+from .distributions import HOST, DownloadError, GeoJSONRuntime, download, exclusion
 
 Row = dict[str, Any]
 RASTERS = {
@@ -86,6 +86,7 @@ def vector_review(
 def confirmed_parks(frame: Any) -> bool:
     # Conservative subset of the municipal register linked in README.md.
     names = {
+        "烏ヶ森公園",
         "黒磯公園",
         "那珂川河畔公園",
         "那珂川河畔運動公園",
@@ -97,11 +98,12 @@ def confirmed_parks(frame: Any) -> bool:
         "沓掛二丁目公園",
         "前弥六南町公園",
     }
-    if "公園名" not in frame.columns:
+    column = next((c for c in ("公園名", "名称", "Name") if c in frame.columns), None)
+    if column is None:
         return False
     return bool(
         len(frame)
-        and frame["公園名"].isin(names).all()
+        and frame[column].astype("string").str.strip().isin(names).all()
         and frame.geometry.notna().all()
         and not frame.geometry.is_empty.any()
         and frame.geometry.geom_type.isin(["Point", "Polygon", "MultiPolygon"]).all()
@@ -234,7 +236,9 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
         except Exception as exc:
             item.update(
                 read="environment" if isinstance(exc, ImportError) else "error",
-                error=type(exc).__name__,
+                error=f"HTTP_{exc.status}"
+                if isinstance(exc, DownloadError)
+                else type(exc).__name__,
                 cause=type(exc.__cause__).__name__,
             )
         finally:
@@ -334,7 +338,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="geojson-parks-v1"
+                        environment=env, hosts=args.host, policy="geojson-parks-v2"
                     )
                     if args.public:
                         for item in run["results"]:

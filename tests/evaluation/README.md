@@ -44,8 +44,8 @@ Artifact `evaluation` は30日保存する。通常は `summary.md` と `report.
 
 ## 読み込み範囲と判定根拠の監査
 
-`--host www.geospatial.jp` は[利用約款](https://front.geospatial.jp/about/)と個別の配布条件を考慮し、ライセンスがCC BY・CC0の許可表に一致するHTTPSの直接配布GeoJSONだけを対象とする。CKANのダウンロードパス、拡張子、形式を照合し、クエリ付きURL、転送、ZIP、8 MiB超は除外する。1件ごとに1秒待ち、直列に取得する。同じ配布物が複数の検索に現れる場合も順位ごとに計測する。取得済みのバイト列を注入したRuntimeで読み込むため、GDALのリモートアクセス経路は検証しない。初回評価の未読124件中、形式上の候補は90件。実際の対象件数はURLとライセンスに依存する。
+`--host www.geospatial.jp` は[利用約款](https://front.geospatial.jp/about/)と個別の配布条件を考慮し、ライセンスがCC BY・CC0の許可表に一致するHTTPSの直接配布GeoJSONだけを対象とする。CKANのダウンロードパス、拡張子、形式を照合し、クエリ付きURL、転送、ZIP、8 MiB超は除外する。HTTPエラーは応答コードのみを記録する。1件ごとに1秒待ち、直列に取得する。同じ配布物が複数の検索に現れる場合も順位ごとに計測する。取得済みのバイト列を注入したRuntimeで読み込むため、GDALのリモートアクセス経路は検証しない。初回評価の未読124件中、形式上の候補は90件。実際の対象件数はURLとライセンスに依存する。
 
 `python -m tests.evaluation.audit results/report.jsonl > results/audit.json` で通信せずに再集計できる。CIでも同じファイルを保存する。`coverage` は提供元・ホスト・形式・読込状態・理由別の延べ件数、`manual_review` は読込済み未判定の配布IDと根拠、`read_seconds` は待機を含む読込処理時間の合計。旧記録で許可外ホストと確認できない未読は unrecorded にする。
 
-那須塩原市の公園検索では、従来の判定に加え、[市の都市公園一覧](https://www.city.nasushiobara.tochigi.jp/soshikikarasagasu/hozen/koen/3543.html)の先頭10名称を照合する。全行の「公園名」が登録名に完全一致し、全地物が空でない対象種別で市の矩形内に収まる場合だけ追加で一致とする。未収録名や属性不足は保留する。共有記録には属性値を保存しない。条件変更時は policy を更新し、別条件の結果と差分を取らない。
+那須塩原市の公園検索では、従来の判定に加え、[市の都市公園一覧](https://www.city.nasushiobara.tochigi.jp/soshikikarasagasu/hozen/koen/3543.html)の先頭10名称と21番の烏ヶ森公園を照合する。全行の名称（「公園名」「名称」「Name」の優先順で選び、前後の空白を除く）が登録名に完全一致し、全地物が空でない対象種別で市の矩形内に収まる場合だけ追加で一致とする。未収録名や属性不足は保留する。共有記録には属性値を保存しない。条件変更時は policy を更新し、別条件の結果と差分を取らない。
