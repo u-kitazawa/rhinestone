@@ -37,12 +37,31 @@ def test_public_audit() -> None:
 
 
 def test_catalog_scope() -> None:
-    url = urlsplit(f"https://{HOST}/ckan/dataset/a/resource/b/download/c.geojson")
-    assert exclusion(url, "geojson", "CC-BY") is None
-    assert exclusion(url, "geojson", None) == "license_unconfirmed"
-    assert exclusion(url, "gpkg", "CC-BY") == "not_plain_geojson"
-    assert exclusion(url._replace(query="x"), "geojson", "CC-BY") == "not_direct"
-    assert exclusion(url._replace(netloc="x"), "geojson", "CC-BY") == "outside_catalog"
+    url = urlsplit(
+        f"https://{HOST}/ckan/dataset/a/resource/9acb8fe5-0665-4146-ba77-847d02cd9e4e/download/c.geojson"
+    )
+    for license_id in (None, "CC-BY", "ogl", "ol"):
+        assert exclusion(url, "geojson", {"license_id": license_id}) is None
+    assert exclusion(url, "geojson", {"restriction": " "}) is None
+    for field in ("restriction", "license_agreement"):
+        assert (
+            exclusion(url, "geojson", {field: "要確認", "license_id": "CC-BY"})
+            == "terms_review"
+        )
+    for dataset in ("ksj-p13-09", "fa2be2f5-f5ca-44ed-9426-af9cc5dca602"):
+        mirror = url._replace(path=url.path.replace("/a/", f"/{dataset}/"))
+        assert exclusion(mirror, "geojson", {}) == "terms_review"
+    assert exclusion(url, "geojson", {"private": True}) == "access_restricted"
+    assert exclusion(url, "geojson", {"charge": "有償"}) == "access_restricted"
+    assert exclusion(url, "gpkg", {}) == "not_plain_geojson"
+    assert exclusion(url._replace(query="x"), "geojson", {}) == "not_direct"
+    assert (
+        exclusion(
+            url._replace(path="/ckan/dataset/a/download/c.geojson"), "geojson", {}
+        )
+        == "not_direct"
+    )
+    assert exclusion(url._replace(netloc="x"), "geojson", {}) == "outside_catalog"
 
 
 def test_download_limits() -> None:
@@ -97,7 +116,7 @@ def test_park_review_from_geojson_bytes() -> None:
 
     pytest.importorskip("geopandas")
     pytest.importorskip("pyogrio")
-    uri = f"https://{HOST}/ckan/dataset/a/resource/b/download/c.geojson"
+    uri = f"https://{HOST}/ckan/dataset/a/resource/9acb8fe5-0665-4146-ba77-847d02cd9e4e/download/c.geojson"
     body = """{"type":"FeatureCollection","features":[
         {"type":"Feature","properties":{"Name":"烏ヶ森公園"},
          "geometry":{"type":"Point","coordinates":[139.96,36.89]}}
@@ -211,7 +230,7 @@ def test_evaluation_rejects_oversized_and_direct_storage_before_download() -> No
     case = scenarios()[0]
     query = queries(case)[0]
     large, direct = Mock(), Mock()
-    large.uri = f"https://{HOST}/ckan/dataset/a/resource/b/download/c.geojson"
+    large.uri = f"https://{HOST}/ckan/dataset/a/resource/9acb8fe5-0665-4146-ba77-847d02cd9e4e/download/c.geojson"
     large.format = "geojson"
     large.metadata.raw = {"license_id": "cc-by"}
     large.provenance.raw = {"resource": {"size": LIMIT + 1}}

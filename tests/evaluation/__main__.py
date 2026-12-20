@@ -249,8 +249,7 @@ def evaluate(case: dict[str, str], query: Row, hosts: list[str]) -> Row:
                 item["skip_reason"] = "redirect_only"
                 continue
             if url.hostname == HOST:
-                license_id = r.metadata.raw.get("license_id") or r.metadata.license
-                reason = exclusion(url, r.format, license_id)
+                reason = exclusion(url, r.format, r.metadata.raw)
                 if reason:
                     item["skip_reason"] = reason
                     continue
@@ -374,7 +373,7 @@ def main() -> None:
                 for query in queries(case):
                     run = evaluate(case, query, args.host)
                     run.update(
-                        environment=env, hosts=args.host, policy="geojson-parks-v3"
+                        environment=env, hosts=args.host, policy="geojson-parks-v4"
                     )
                     if args.public:
                         for item in run["results"]:

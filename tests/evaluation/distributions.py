@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Mapping
 from http.client import HTTPSConnection
 from importlib import import_module
 from time import sleep
@@ -11,30 +12,48 @@ from urllib.parse import SplitResult, quote, urlsplit
 HOST = "www.geospatial.jp"
 STORAGE = "gsic-opendata.s3.amazonaws.com"
 LIMIT = 8 * 1024 * 1024
-LICENSES = {
-    "cc-by",
-    "creative commons attribution",
-    "creative commons attribution 4.0",
-    "cc by 4.0",
-    "cc-by-4.0",
-    "cc-by-2.1-jp",
-    "cc-zero",
-    "cc0",
-    "クリエイティブ・コモンズ 表示",
-    "クリエイティブ・コモンズ 表示 4.0 国際",
-    "https://creativecommons.org/licenses/by/4.0/",
+DIRECT = re.compile(
+    r"/ckan/dataset/([A-Za-z0-9_-]+)/resource/([a-f0-9-]{36})/download/([A-Za-z0-9_-]+[.]geojson)"
+)
+# Mirrors can omit the original restriction field. Track both CKAN URL forms.
+REVIEW_DATASETS = {
+    "05eb60fa-6f9c-4f37-8235-9b3cb5ca7513": "ksj-p27-13",
+    "4ed13475-3836-4f80-b4ad-b5b1e426bee3": "ksj-p20-14",
+    "6ab94455-aa13-4c48-93d3-ee37eb732b38": "ksj-p35-20",
+    "85447c9a-fc7a-4b7d-9189-0428dd883adb": "ksj-w01-15",
+    "bd4276c3-82de-492f-a17a-bc6d9515f26b": "ksj-p31-01",
+    "ddcf5d91-faa2-42d8-b937-80a9aaca124d": "ksj-p02-13",
+    "fa2be2f5-f5ca-44ed-9426-af9cc5dca602": "ksj-p13-09",
 }
 
 
-def exclusion(url: SplitResult, fmt: str | None, license_id: str | None) -> str | None:
-    if url.netloc != HOST or not url.path.startswith("/ckan/dataset/"):
+def exclusion(
+    url: SplitResult, fmt: str | None, package: Mapping[str, Any]
+) -> str | None:
+    if (
+        url.scheme != "https"
+        or url.netloc != HOST
+        or not url.path.startswith("/ckan/dataset/")
+    ):
         return "outside_catalog"
     if url.query or url.fragment or "/download/" not in url.path:
         return "not_direct"
     if fmt != "geojson" or not url.path.lower().endswith(".geojson"):
         return "not_plain_geojson"
-    if not license_id or license_id.strip().lower() not in LICENSES:
-        return "license_unconfirmed"
+    match = DIRECT.fullmatch(url.path)
+    if not match:
+        return "not_direct"
+    if package.get("private") or package.get("charge") not in (None, "", "無償"):
+        return "access_restricted"
+    if (
+        match[1] in REVIEW_DATASETS
+        or match[1] in REVIEW_DATASETS.values()
+        or any(
+            str(package.get(key) or "").strip()
+            for key in ("restriction", "license_agreement")
+        )
+    ):
+        return "terms_review"
     return None
 
 
@@ -46,14 +65,11 @@ class DownloadError(OSError):
 
 def storage_path(path: str, location: str) -> str | None:
     """Accept only the same CKAN resource and plain file in the observed bucket."""
-    match = re.fullmatch(
-        r"/ckan/dataset/[A-Za-z0-9_-]+/resource/([a-f0-9-]{36})/download/([A-Za-z0-9_-]+[.]geojson)",
-        path,
-    )
+    match = DIRECT.fullmatch(path)
     if not match or not location.startswith(f"https://{STORAGE}/"):
         return None
     target = urlsplit(location)
-    if target.fragment or target.path != f"/ckan/resources/{match[1]}/{match[2]}":
+    if target.fragment or target.path != f"/ckan/resources/{match[2]}/{match[3]}":
         return None
     return target.path + ("?" + target.query if target.query else "")
 
