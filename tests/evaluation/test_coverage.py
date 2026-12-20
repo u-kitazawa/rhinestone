@@ -88,3 +88,33 @@ def test_municipal_names() -> None:
         assert confirmed_parks(renamed)
         renamed[column] = [None]
         assert not confirmed_parks(renamed)
+
+
+def test_park_review_from_geojson_bytes() -> None:
+    from unittest.mock import Mock
+
+    from .__main__ import inspect_content, scenarios
+
+    pytest.importorskip("geopandas")
+    pytest.importorskip("pyogrio")
+    uri = f"https://{HOST}/ckan/dataset/a/resource/b/download/c.geojson"
+    body = """{"type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"Name":"烏ヶ森公園"},
+         "geometry":{"type":"Point","coordinates":[139.96,36.89]}}
+    ]}""".encode()
+    runtime = distributions.GeoJSONRuntime(uri, body)
+    resource = Mock()
+    resource.provenance.resource_identifier = "unknown"
+    frame = runtime.read_dataframe(uri)
+    resource.open.return_value = frame
+    case = scenarios()[0]
+    result = inspect_content(resource, {}, case, runtime)
+    assert result["review"] is True
+    assert result["review_reason"] == "municipal_park_names"
+    frame.loc[0, "Name"] = "烏ヶ森公園駐車場"
+    assert inspect_content(resource, {}, case, runtime)["review"] is None
+    frame.loc[0, "Name"] = "烏ヶ森公園"
+    frame.geometry = frame.geometry.translate(xoff=1)
+    assert inspect_content(resource, {}, case, runtime)["review"] is False
+    with pytest.raises(ValueError):
+        runtime.read_dataframe(uri + ".zip")
