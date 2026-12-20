@@ -51,6 +51,8 @@ jobs:
             --host ckan-storage.s3.amazonaws.com --host nasu-ckan.s3.amazonaws.com \
             --host s3.ap-northeast-1.wasabisys.com
           .venv/bin/python -m tests.evaluation.audit results/report.jsonl > results/audit.json
+      - name: Compare Sapporo school search terms and format filters
+        run: .venv/bin/python -m tests.evaluation.school --baseline results/report.jsonl > results/school.json
       - name: Find previous successful run on this branch
         env:
           GH_TOKEN: ${{ github.token }}
