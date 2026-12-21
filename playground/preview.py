@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import signal
 import socket
 import ssl
 import stat
@@ -18,6 +19,7 @@ import threading
 import time
 import zipfile
 from collections.abc import Mapping
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -298,6 +300,102 @@ class RangeFile(io.RawIOBase):
         return len(data)
 
 
+class RangeBroker:
+    """Parser-side IPC client: only the selected URI's byte ranges are permitted."""
+
+    def __init__(self, connection, url):
+        self.connection = connection
+        self.url = url
+
+    def get(self, url, byte_range):
+        if url != self.url or byte_range is None:
+            raise PreviewError("選択したTIFF以外は取得できません。")
+        try:
+            self.connection.send_bytes(json.dumps(byte_range).encode())
+            response = json.loads(self.connection.recv_bytes(4096))
+            if "error" in response:
+                raise PreviewError(response["error"])
+            data = self.connection.recv_bytes(MAX_DOWNLOAD)
+        except (EOFError, OSError, ValueError) as error:
+            raise PreviewError("Range取得プロセスとの通信に失敗しました。") from error
+        return response["status"], response["header"], data
+
+
+def serve_ranges(connection, transport, url):
+    """Network-only process; accepts offsets, never URLs or arbitrary commands."""
+    while True:
+        try:
+            request = json.loads(connection.recv_bytes(256))
+        except EOFError:
+            return
+        except (OSError, ValueError):
+            return
+        if (
+            not isinstance(request, list)
+            or len(request) != 2
+            or any(type(value) is not int for value in request)
+            or not 0 <= request[0] <= request[1] < 2**63
+            or request[1] - request[0] + 1 > RangeFile.chunk_size
+        ):
+            connection.send_bytes(b'{"error":"Invalid range"}')
+            return
+        try:
+            status, header, data = transport.get(url, tuple(request))
+            connection.send_bytes(
+                json.dumps({"status": status, "header": header}).encode()
+            )
+            connection.send_bytes(data)
+        except PreviewError as error:
+            connection.send_bytes(json.dumps({"error": str(error)}).encode())
+        except (OSError, ValueError):
+            connection.send_bytes(b'{"error":"Range request failed"}')
+            return
+
+
+@contextmanager
+def range_transport(transport, url, *, isolate):
+    # Production Linux: fork network-only broker before applying seccomp in parser.
+    # The only connection inherited by the parser is narrow, messages are JSON,
+    # and the broker pins the selected URI and retains the original byte/time budget.
+    if not isolate or not sys.platform.startswith("linux"):
+        yield transport
+        return
+    from multiprocessing import Pipe
+
+    parser, broker = Pipe(duplex=True)
+    try:
+        pid = os.fork()
+    except OSError:
+        parser.close()
+        broker.close()
+        raise
+    if pid == 0:
+        parser.close()
+        try:
+            # Do not keep the outer process's stdio pipes alive on timeout.
+            for fd in (0, 1, 2):
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            serve_ranges(broker, transport, url)
+        finally:
+            broker.close()
+            os._exit(0)
+    broker.close()
+    try:
+        block_native_network()
+        yield RangeBroker(parser, url)
+    finally:
+        parser.close()
+        # Reap even if GDAL aborted while a network request was in flight.
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.waitpid(pid, 0)
+
+
 def unpack_zip(data, root):
     paths = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -446,6 +544,8 @@ def raster_preview(path, fmt, opener=None):
         PROJ_NETWORK="OFF",
     ):
         with rasterio.open(path, driver=RASTER[fmt][1], opener=opener) as dataset:
+            if dataset.tags(ns="OVERVIEWS").get("OVERVIEW_FILE"):
+                raise PreviewError("外部overviewを参照するラスターは対象外です。")
             if dataset.count < 1 or dataset.driver != RASTER[fmt][1]:
                 raise PreviewError("プレビュー可能なラスターバンドがありません。")
             if any(
@@ -732,7 +832,10 @@ def generate(
     fmt = plan["format"]
     if kind == "raster" and fmt in {"geotiff", "cog"}:
         # GDAL receives only our range-backed file, never the remote URI or sidecars.
-        with RangeFile(transport, plan["uri"]) as remote:
+        with (
+            range_transport(transport, plan["uri"], isolate=isolate) as ranged,
+            RangeFile(ranged, plan["uri"]) as remote,
+        ):
 
             class Opener:
                 def size(self, path):
@@ -855,25 +958,36 @@ def run_preview(plan, **kwargs):
             GML_DOWNLOAD_SCHEMA="NO",
             GML_USE_SCHEMA_IMPORT="NO",
         )
+        linux = sys.platform.startswith("linux")
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve())],
+            stdin=subprocess.PIPE,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            start_new_session=linux,
+        )
         try:
-            result = subprocess.run(
-                [sys.executable, str(Path(__file__).resolve())],
-                input=json.dumps({"plan": plan, **kwargs}),
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                timeout=MAX_SECONDS + 5,
-                env=env,
-                check=False,
+            stdout, _ = process.communicate(
+                json.dumps({"plan": plan, **kwargs}), timeout=MAX_SECONDS + 5
             )
         except subprocess.TimeoutExpired as error:
+            if linux:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                process.kill()
+            process.communicate()
             raise PreviewError("プレビューの処理時間上限です。") from error
-        if len(result.stdout.encode()) > MAX_OUTPUT or result.returncode != 0:
+        if len(stdout.encode()) > MAX_OUTPUT or process.returncode != 0:
             raise PreviewError(
                 "プレビュー処理のメモリ・出力上限、または読込エラーです。"
             )
         try:
-            value = json.loads(result.stdout)
+            value = json.loads(stdout)
         except ValueError as error:
             raise PreviewError("プレビュー処理に失敗しました。") from error
         if "error" in value:

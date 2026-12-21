@@ -56,7 +56,9 @@ CityGMLの3D描画、NetCDFの複数サブデータセット選択、複数ZIP�
 - プレビューは別プロセスで処理し、Linuxでは1.5GiBアドレス空間・CPU30秒、
   全OSで40秒のタイムアウト、1プロセスずつ実行。Linuxのローカルファイル解析では
   libseccomp2で外部ソケット接続・追加プログラム起動を禁止。
-  TIFF range処理は専用opener経由で明示配布URIに限定し、GDALに遠隔URLを渡さない。
+  TIFFのRange取得も専用の通信子プロセスへ分離し、ネイティブ解析側のネットワークを禁止。
+  通信プロセスは選択URIのバイト範囲のみを受け取り、取得予算を共有する。
+  外部overview参照は拒否し、GDALに遠隔URLを渡さない。
   これはデモ用の制限であり、完全なマルチテナント解析サンドボックスではない。
 - Linuxではlibseccomp2が必要。Community Cloudではルートのpackages.txtから導入。
   他OSでのローカル試用にはLinux固有の制限がないため、公開運用はLinuxを推奨する。

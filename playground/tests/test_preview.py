@@ -309,3 +309,70 @@ def test_transport_declared_size_limit():
     ):
         preview.Transport().download("https://example.test/file")
     response.read1.assert_not_called()
+
+
+@pytest.mark.skipif(
+    not __import__("sys").platform.startswith("linux"), reason="Linux seccomp"
+)
+@pytest.mark.parametrize("external_overview", [False, True])
+def test_range_worker_blocks_native_network(external_overview):
+    import base64
+    import os
+    import subprocess
+    import sys
+
+    with MemoryFile() as file:
+        with file.open(
+            driver="GTiff",
+            width=32,
+            height=32,
+            count=1,
+            dtype="uint8",
+            crs="EPSG:4326",
+            transform=from_origin(139, 36, 0.01, 0.01),
+        ) as dataset:
+            dataset.write(np.arange(1024, dtype=np.uint8).reshape(32, 32), 1)
+            if external_overview:
+                dataset.update_tags(
+                    ns="OVERVIEWS",
+                    OVERVIEW_FILE="/vsicurl/http://127.0.0.1:8080/overview.tif",
+                )
+        body = base64.b64encode(file.read()).decode()
+    script = """
+import base64, errno, json, socket, sys
+from playground import preview
+data = base64.b64decode(sys.argv[1])
+class Fixture:
+    def get(self, url, byte_range):
+        assert url == "https://example.test/data"
+        start, end = byte_range
+        end = min(end, len(data) - 1)
+        return 206, f"bytes {start}-{end}/{len(data)}", data[start:end+1]
+preview.Transport = Fixture
+real = preview.raster_preview
+def checked(*args, **kwargs):
+    # Native library networking and Python socket creation fail before GDAL opens.
+    try:
+        socket.socket()
+    except PermissionError as error:
+        assert error.errno == errno.EPERM
+    else:
+        raise AssertionError("Parser network was not blocked")
+    return real(*args, **kwargs)
+preview.raster_preview = checked
+preview.worker()
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, body],
+        input=json.dumps({"plan": plan("cog")}),
+        env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=True,
+    )
+    response = json.loads(result.stdout)
+    if external_overview:
+        assert "error" in response, response
+    else:
+        assert response["previews"][0]["kind"] == "image", response
