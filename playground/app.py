@@ -2,13 +2,21 @@
 
 import base64
 import json
+import sys
+from pathlib import Path
 
 import pydeck as pdk
 import streamlit as st
 
 import rhinestone as rs
-from playground import preview
 from rhinestone.errors import RhinestoneError
+
+# Community Cloud runs this nested script without the repository root on sys.path.
+repository_root = str(Path(__file__).resolve().parents[1])
+if repository_root not in sys.path:
+    sys.path.insert(0, repository_root)
+
+from playground import preview  # noqa: E402
 
 PROVIDERS = {
     "G空間情報センター": "geospatial-jp",

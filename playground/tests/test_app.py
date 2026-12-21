@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -56,3 +58,24 @@ def test_empty_selection_and_empty_results():
         assert search.call_count == 1
         assert any("結果0件" in item.value for item in app.info)
         assert not app.exception
+
+
+def test_cloud_startup_without_repository_on_import_path(tmp_path):
+    # Isolated Python reproduces Community Cloud's nested entrypoint import path.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys; from streamlit.testing.v1 import AppTest; "
+            "app = AppTest.from_file(sys.argv[1]).run(); "
+            "assert not app.exception, app.exception; "
+            "assert app.title[0].value == 'Rhinestone Playground'",
+            str(APP.resolve()),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
