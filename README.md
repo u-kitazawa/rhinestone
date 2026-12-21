@@ -30,6 +30,11 @@ search -> Resource -> open
 実際の公園データの地図と、JSONだけを別Notebookへ渡す体験は
 [Showcase](showcase/README.md)のDiscover → Open → Portableから試せます。
 
+## Web Playground
+
+Colabなしでブラウザから検索とResource・AccessPlan確認を試せる
+[Streamlit Playground](playground/README.md)を用意しています。
+
 ## できること
 
 Rhinestoneは、次のような利用者を対象にしています。
