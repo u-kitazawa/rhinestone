@@ -1,8 +1,6 @@
-from io import BytesIO
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 import rhinestone as rs
@@ -32,20 +30,18 @@ def test_search_select_and_plan():
         preview = next(
             item for item in app.button if item.label == "実データをプレビュー"
         )
-        image = BytesIO()
-        Image.new("RGB", (256, 256)).save(image, format="PNG")
-        opener = MagicMock()
-        opener.open.return_value.__enter__.return_value.read.return_value = (
-            image.getvalue()
-        )
-        with patch("urllib.request.build_opener", return_value=opener):
+        with patch(
+            "playground.preview.run_preview",
+            return_value=[
+                {"kind": "table", "rows": [{"a": 1}], "note": "test preview"}
+            ],
+        ) as run:
             preview.click().run()
         assert not app.exception
         assert search.call_count == 1
-        request = opener.open.call_args.args[0]
-        assert request.full_url == (
-            "https://cyberjapandata.gsi.go.jp/xyz/std/8/227/100.png"
-        )
+        assert run.call_args.args[0]["uri"] == results[0].uri
+        assert run.call_args.kwargs["zoom"] == 8
+        assert any("test preview" in item.value for item in app.caption)
 
 
 def test_empty_selection_and_empty_results():

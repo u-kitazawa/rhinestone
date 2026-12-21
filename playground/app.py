@@ -1,14 +1,13 @@
 """Public, bounded Rhinestone search playground (not part of Core)."""
 
+import base64
 import json
-from io import BytesIO
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import pydeck as pdk
 import streamlit as st
-from PIL import Image
 
 import rhinestone as rs
+from playground import preview
 from rhinestone.errors import RhinestoneError
 
 PROVIDERS = {
@@ -20,88 +19,39 @@ PROVIDERS = {
     "JAXA 標高": "jaxa-aw3d-preview",
     "JAXA 土地被覆": "jaxa-hrlulc-preview",
 }
-PARKS = (
-    "https://nasu-ckan.s3.amazonaws.com/ckan/resources/"
-    "d94a1299-e0fb-4c9a-9a9f-aac7dcb97763/011201.json"
-)
-GSI = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png"
-TILE = "https://cyberjapandata.gsi.go.jp/xyz/std/8/227/100.png"
-MAX_BYTES = 1024 * 1024
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def bounded_sample(url):
-    # Never use arbitrary provider-supplied URLs as server-side fetch targets.
-    if url not in {PARKS, TILE}:
-        raise ValueError("未登録のプレビューURL")
-    request = Request(url, headers={"User-Agent": "rhinestone-playground"})
-    with build_opener(NoRedirect()).open(request, timeout=10) as response:
-        data = response.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("プレビューの容量上限を超えています")
-    return data
-
-
-def preview_kind(resource):
-    plan = resource.access_plan
-    if plan is None or plan.credential or resource.local_path:
-        return None
-    if plan.uri == PARKS and plan.kind == "file" and plan.format == "geojson":
-        return "parks"
-    if (
-        plan.uri == GSI
-        and plan.kind == "remote-dataset"
-        and resource.reference.provider_id == "gsi"
-    ):
-        return "tile"
-    return None
-
-
-def render_preview(kind):
-    if kind == "parks":
-        document = json.loads(bounded_sample(PARKS))
-        if document.get("type") != "FeatureCollection":
-            raise ValueError("GeoJSON FeatureCollectionではありません")
-        points = []
-        for feature in document["features"][:100]:
-            geometry = feature.get("geometry") or {}
-            if geometry.get("type") == "Point":
-                lon, lat = geometry["coordinates"][:2]
-                if -180 <= lon <= 180 and -90 <= lat <= 90:
-                    points.append({"lon": lon, "lat": lat})
-        if not points:
-            raise ValueError("表示できる地点がありません")
-        st.pydeck_chart(
-            pdk.Deck(
-                layers=[
-                    pdk.Layer(
-                        "ScatterplotLayer",
-                        points,
-                        get_position="[lon, lat]",
-                        get_fill_color=[37, 99, 235, 210],
-                        get_radius=80,
-                    )
-                ],
-                initial_view_state=pdk.ViewState(
-                    longitude=points[0]["lon"], latitude=points[0]["lat"], zoom=11
-                ),
-                map_style=None,
+def render_preview(items):
+    for item in items:
+        if item.get("name"):
+            st.text(item["name"])
+        if item["kind"] == "image":
+            st.image(base64.b64decode(item["image"]))
+        elif item["kind"] == "vector" and item["features"]:
+            longitude, latitude = item["center"]
+            st.pydeck_chart(
+                pdk.Deck(
+                    layers=[
+                        pdk.Layer(
+                            "GeoJsonLayer",
+                            {"type": "FeatureCollection", "features": item["features"]},
+                            get_fill_color=[37, 99, 235, 100],
+                            get_line_color=[37, 99, 235, 220],
+                            get_point_radius=80,
+                            line_width_min_pixels=1,
+                        )
+                    ],
+                    initial_view_state=pdk.ViewState(
+                        longitude=longitude, latitude=latitude, zoom=8
+                    ),
+                    map_style="light",
+                )
             )
-        )
-        st.caption("那須塩原市「公園 都市整備施設」 CC BY 2.1 JP・最大100地点")
-    elif kind == "tile":
-        image = bounded_sample(TILE)
-        if not image.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("PNGではありません")
-        with Image.open(BytesIO(image)) as tile:
-            if tile.format != "PNG" or tile.size != (256, 256):
-                raise ValueError("想定外のタイルサイズ")
-            st.image(tile.copy())
-        st.caption("出典: 国土地理院 標準地図（固定位置 z=8, x=227, y=100）")
+        if item.get("rows"):
+            st.dataframe(item["rows"], hide_index=True)
+        if item.get("layers"):
+            st.text("レイヤー: " + ", ".join(item["layers"]))
+        st.caption(item["note"])
 
 
 def diagnostic_rows(results):
@@ -134,7 +84,7 @@ def main():
         submitted = st.form_submit_button("検索", type="primary")
 
     if submitted:
-        for key in ("results", "query", "selection"):
+        for key in ("results", "query", "selection", "preview_result", "manual_format"):
             st.session_state.pop(key, None)
         if not providers:
             st.warning("提供元を1つ以上選んでください。")
@@ -218,12 +168,25 @@ def main():
     if search_formats:
         values = ", ".join(f"rs.Format.{value.name}" for value in search_formats)
         args.append(f"format=({values},)")
+    open_example = ""
+    if resource.access_plan is not None:
+        if resource.format in {
+            "shapefile",
+            "geojson",
+            "gpkg",
+            "gml",
+            "kml",
+            "flatgeobuf",
+        }:
+            open_example = '\n# ベクターを開く例（pyogrioをインストール済みの場合）\nimport pyogrio\ndata = resource.open("pyogrio", runtime=pyogrio)'
+        elif resource.format in {"geotiff", "cog"}:
+            open_example = '\n# ラスターを開く例（rasterioをインストール済みの場合）\nimport rasterio\nwith resource.open("rasterio", runtime=rasterio) as data:\n    print(data.width, data.height)'
     st.code(
         "import rhinestone as rs\n"
         f"results = rs.search({', '.join(args)})\n"
         f"resource = results[{source!r}][{index}]\n"
         f"assert resource.uri == {resource.uri!r}\n"
-        "plan = resource.access_plan",
+        "plan = resource.access_plan" + open_example,
         language="python",
     )
     plan = resource.access_plan
@@ -236,19 +199,70 @@ def main():
         )
         with st.expander("AccessPlan"):
             st.json(payload)
-    kind = preview_kind(resource)
+    plan_data = plan.to_dict() if plan is not None and not resource.local_path else None
+    kind = preview.plan_kind(plan_data)
+    if (
+        kind is None
+        and plan is None
+        and resource.uri.startswith(("https://", "http://"))
+        and not resource.local_path
+    ):
+        manual_format = st.selectbox(
+            "プレビュー形式（AccessPlanのない配布物は明示指定）",
+            sorted(
+                set(preview.VECTOR)
+                | set(preview.RASTER)
+                | set(preview.TABLE)
+                | {"zip", "wms", "mvt"}
+            ),
+            index=None,
+            key="manual_format",
+        )
+        if manual_format:
+            # Downstream preview request only; do not fabricate a Core AccessPlan.
+            plan_data = {
+                "uri": resource.uri,
+                "kind": "file",
+                "format": manual_format,
+                "options": {},
+            }
+            kind = preview.plan_kind(plan_data)
     if kind is None:
         st.info(
-            "この配布物は公開デモのプレビュー対象外です。Planから手元で取得できます。"
+            "公開デモで開ける配布形式・AccessPlanではありません。Planがある場合は手元で取得できます。"
         )
-    elif st.button("実データをプレビュー"):
+        return
+    st.caption(
+        "プレビューは取得32MiB・展開64MiB・最大500地物・40秒以内。配布元の利用条件に従ってください。"
+    )
+    params = {}
+    if kind == "tile":
+        cols = st.columns(3)
+        params = {
+            "longitude": cols[0].number_input(
+                "経度", -180.0, 180.0, 139.75, key="tile_lon"
+            ),
+            "latitude": cols[1].number_input(
+                "緯度", -85.0, 85.0, 35.68, key="tile_lat"
+            ),
+            "zoom": cols[2].slider("ズーム", 0, 22, 8, key="tile_zoom"),
+        }
+    elif kind == "wms":
+        params["layer"] = st.text_input(
+            "WMSレイヤー名（空欄で取得可能なレイヤー一覧）", max_chars=200
+        )
+    identity = (selected, repr(plan_data), repr(params))
+    if st.button("実データをプレビュー"):
+        st.session_state.pop("preview_result", None)
         try:
-            with st.spinner("確認済み配布物を取得中…"):
-                render_preview(kind)
-        except (OSError, ValueError, KeyError, TypeError):
-            st.error(
-                "プレビューを取得できませんでした。配布元や形式を確認してください。"
-            )
+            with st.spinner("データ取得・プレビュー生成中…"):
+                items = preview.run_preview(plan_data, **params)
+            st.session_state.preview_result = (identity, items)
+        except preview.PreviewError as error:
+            st.error(str(error))
+    cached = st.session_state.get("preview_result")
+    if cached and cached[0] == identity:
+        render_preview(cached[1])
 
 
 if __name__ == "__main__":
