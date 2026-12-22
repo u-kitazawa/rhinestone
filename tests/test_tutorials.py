@@ -139,6 +139,8 @@ def test_ckan_pyogrio_tutorial_filters_formats_before_opening(
     ) -> dict[str, object]:
         if url.endswith("/package_search"):
             search_params.append(dict(params))
+            if " AND NOT " in str(params["q"]):
+                return {"success": True, "result": {"count": 0, "results": []}}
             return {
                 "success": True,
                 "result": {
@@ -200,6 +202,11 @@ def test_ckan_pyogrio_tutorial_filters_formats_before_opening(
     assert search_params == [
         {"q": "(title_string:*河川* OR tags:*河川*)", "rows": 100, "start": 0},
         {"q": "(title_string:*河川* OR tags:*河川*)", "rows": 100, "start": 1},
+        {
+            "q": "(title_string:*河川* OR tags:*河川* OR notes:*河川* OR res_description:*河川*) AND NOT ((title_string:*河川* OR tags:*河川*))",
+            "rows": 100,
+            "start": 0,
+        },
     ]
     assert opened == ["https://assets.example/vector.gpkg"]
     output = capsys.readouterr().out

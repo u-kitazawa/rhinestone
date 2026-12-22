@@ -86,14 +86,17 @@ def _literal(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def _partial_term(value: str) -> str:
-    """Match a literal substring in titles or tags, not Solr user syntax."""
+def _partial_term(value: str, *, descriptions: bool = False) -> str:
+    """Match a literal substring in the selected fields, not Solr user syntax."""
     escaped = "".join(
         "\\" + character if character in '+-!():^[]"{}~*?|&/\\' else character
         for character in value
     )
     pattern = "*" + escaped + "*"
-    return f"(title_string:{pattern} OR tags:{pattern})"
+    fields = ("title_string", "tags")
+    if descriptions:
+        fields += ("notes", "res_description")
+    return "(" + " OR ".join(f"{field}:{pattern}" for field in fields) + ")"
 
 
 def _tags(package: JsonObject) -> frozenset[str]:
@@ -199,7 +202,8 @@ def _area_searches(
 class GeospatialJpAdapter(ProviderAdapter):
     """Rank G Spatial candidates locally while retaining resource-level results.
 
-    Area filters run from the requested area to containing regions and Japan.
+    Title/tag matches precede description-assisted matches. Within each pass,
+    area filters run from the requested area to containing regions and Japan.
     No unrestricted text search is added when an area is specified. Resource
     expansion is round-robin within each page, after format matching.
     """
@@ -263,14 +267,23 @@ class GeospatialJpAdapter(ProviderAdapter):
             return ()
         terms = tuple(dict.fromkeys((query.text or "").split()))
         # Explicit AND avoids depending on the site's default whitespace operator.
-        base: dict[str, Any] = {
-            "q": " AND ".join(_partial_term(term) for term in terms) or "*:*",
-            "rows": 100,
-        }
-        stages: tuple[tuple[tuple[dict[str, str], frozenset[int]], ...], ...] = (
-            _area_searches(query.area, base["q"])
-            if query.area is not None
-            else ((({}, frozenset({0})),),)
+        primary = " AND ".join(_partial_term(term) for term in terms) or "*:*"
+        queries = [primary]
+        if terms:
+            expanded = " AND ".join(
+                _partial_term(term, descriptions=True) for term in terms
+            )
+            # Exclude normal matches at the API, including ones outside the first
+            # page. The actual q stored in provenance distinguishes the passes.
+            queries.append(f"{expanded} AND NOT ({primary})")
+        stages = (
+            stage
+            for text in queries
+            for stage in (
+                _area_searches(query.area, text)
+                if query.area is not None
+                else ((({"q": text}, frozenset({0})),),)
+            )
         )
         seen_packages: set[str] = set()
         seen_resources: set[str] = set()
@@ -297,7 +310,7 @@ class GeospatialJpAdapter(ProviderAdapter):
                 for index, (params, priorities) in enumerate(stage):
                     if not active[index]:
                         continue
-                    request = {**base, **params, "start": offsets[index]}
+                    request = {**params, "rows": 100, "start": offsets[index]}
                     response = self._object(
                         self._ckan.action(endpoint, "package_search", request),
                         "G Spatial search result",

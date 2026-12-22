@@ -31,8 +31,10 @@ class Client:
         page_size: int = 100,
         *,
         area_indexed: bool = True,
+        description_packages: list[dict[str, Any]] | None = None,
     ) -> None:
         self.packages = packages
+        self.description_packages = description_packages or []
         self.page_size = page_size
         self.area_indexed = area_indexed
         self.calls: list[dict[str, Any]] = []
@@ -40,7 +42,9 @@ class Client:
     def __call__(self, url: str, params: Mapping[str, Any]) -> dict[str, Any]:
         assert url.endswith("package_search")
         self.calls.append(dict(params))
-        selected = self.packages
+        selected = (
+            self.description_packages if " AND NOT " in params["q"] else self.packages
+        )
         if "fq" in params:
             clauses = re.findall(r'(area|tags):(?:"([^"]+)"|([^ ()]+))', params["fq"])
 
@@ -69,11 +73,12 @@ class Client:
         elif " AND " in params["q"]:
             # Synthetic full-text index; not a model of the live Solr analyzer.
             region_terms = re.findall(r'"([^"]+)"', params["q"].rsplit(" AND ", 1)[1])
-            selected = [
-                item
-                for item in selected
-                if any(term in str(item) for term in region_terms)
-            ]
+            if region_terms:
+                selected = [
+                    item
+                    for item in selected
+                    if any(term in str(item) for term in region_terms)
+                ]
         start = params.get("start", 0)
         return {
             "success": True,
@@ -217,6 +222,18 @@ def test_text_uses_literal_substrings_and_without_operator_injection(
     client = Client([])
     assert list(adapter(client).search(SearchQuery(text=text))) == []
     assert client.calls[0]["q"] == expected
+    if text is None:
+        assert len(client.calls) == 1
+    else:
+        assert len(client.calls) == 2
+        expanded = re.sub(
+            r"tags:(\*.*?\*)\)",
+            r"tags:\1 OR notes:\1 OR res_description:\1)",
+            expected,
+        )
+        # Literal escaping is identical for every field; generated negation
+        # excludes only complete title/tag matches, not mixed-field matches.
+        assert client.calls[1]["q"] == f"{expanded} AND NOT ({expected})"
 
 
 def test_zero_limit_and_unsupported_conditions() -> None:
@@ -433,7 +450,7 @@ def test_comma_separated_areas_and_tag_only_matches_precede_broader_tiers() -> N
     results = adapter(client).search(SearchQuery(text="河川", area="島根県", limit=20))
     assert ids(results) == ["multi", "tagged", "regional", "national"]
     assert results[0].metadata.raw["area"] == "北海道, 島根県,島根県_松江市"
-    assert len(client.calls) == 6
+    assert len(client.calls) == 12
     assert all("fq" in call or " AND " in call["q"] for call in client.calls)
     assert "中国地方" in client.calls[2]["fq"]
     assert "日本全国" in client.calls[4]["fq"]
@@ -472,7 +489,7 @@ def test_no_regional_candidates_returns_empty_without_unrestricted_search() -> N
         list(adapter(client).search(SearchQuery(text="河川", area="島根県", limit=20)))
         == []
     )
-    assert len(client.calls) == 6
+    assert len(client.calls) == 12
     assert all("fq" in call or " AND " in call["q"] for call in client.calls)
 
 
@@ -563,3 +580,94 @@ def test_text_region_candidates_are_verified_and_paged_after_format_matching() -
         == '(title_string:*国土数値* OR tags:*国土数値*) AND (title_string:*ダム* OR tags:*ダム*) AND "三重県"'
         for call in client.calls[1:]
     )
+
+
+def test_description_fallback_keeps_normal_results_first_and_distinguishes_provenance() -> (
+    None
+):
+    primary = package("normal", "全国", [{"name": "学校"}])
+    expanded = package("description", "北海道_札幌市", [{"name": "公共施設"}])
+    expanded["notes"] = "学校の所在地"
+    # Simulate overlap across pages/index changes as well as a different
+    # dataset with the same distribution ID.
+    duplicate = package("duplicate", "北海道_札幌市")
+    duplicate["resources"] = [{"id": "normal", "format": "CSV"}]
+    client = Client([primary], description_packages=[expanded, primary, duplicate])
+    result = adapter(client).search(
+        SearchQuery(text="学校", area="北海道札幌市", limit=5)
+    )
+    assert ids(result) == ["normal", "description"]
+    assert "notes:" not in result[0].provenance.query_parameters["q"]
+    assert "notes:*学校*" in result[1].provenance.query_parameters["q"]
+    assert "res_description:*学校*" in result[1].provenance.query_parameters["q"]
+    assert " AND NOT " in result[1].provenance.query_parameters["q"]
+    assert result[1].metadata.raw["notes"] == "学校の所在地"
+    assert not any(" AND NOT " in call["q"] for call in client.calls[:8])
+    assert all(" AND NOT " in call["q"] for call in client.calls[8:])
+    assert all("fq" in call or " AND " in call["q"] for call in client.calls)
+
+
+def test_description_fallback_pages_after_region_and_format_checks() -> None:
+    csv = package("csv", "北海道")
+    unrelated = package("unrelated", "青森県")
+    unrelated["notes"] = "北海道の小学校"
+    vector = package("vector", "北海道")
+    vector["resources"] = [{"id": "geo", "format": "GeoJSON"}]
+    client = Client([], page_size=1, description_packages=[csv, unrelated, vector])
+    result = adapter(client).search(
+        SearchQuery(text="小学校", area="北海道", format=(Format.GEOJSON,), limit=1)
+    )
+    assert ids(result) == ["geo"]
+    assert all(" AND NOT " in call["q"] for call in client.calls[6:])
+    assert result[0].provenance.query_parameters["start"] == 1
+    assert result[0].formats == frozenset({"geojson"})
+
+
+def test_description_fallback_without_region_keeps_first_page_limit_and_no_unneeded_calls() -> (
+    None
+):
+    client = Client(
+        [package("normal")],
+        page_size=1,
+        description_packages=[package("a"), package("b")],
+    )
+    assert ids(adapter(client).search(SearchQuery(text="school", limit=1))) == [
+        "normal"
+    ]
+    assert len(client.calls) == 1
+    client.calls.clear()
+    assert ids(adapter(client).search(SearchQuery(text="school"))) == ["normal", "a"]
+    assert [call["start"] for call in client.calls] == [0, 0]
+    client.calls.clear()
+    assert ids(adapter(client).search(SearchQuery(text="school", limit=3))) == [
+        "normal",
+        "a",
+        "b",
+    ]
+    assert [call["start"] for call in client.calls] == [0, 0, 1]
+
+
+def test_observed_sapporo_elementary_school_is_found_by_description(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = fixture_json("geospatial_jp/description_school.json")["result"]["results"]
+    client = Client([], description_packages=rows)
+    monkeypatch.setattr(_http, "get_json", client)
+    results = configure(catalog=Catalog((BUILTIN[0],))).search(
+        text="小学校", area="札幌市", format=(Format.GEOJSON,), limit=10
+    )
+    assert results.diagnostics == ()
+    found = results["geospatial-jp"]
+    assert ids(found) == ["1a6f4420-2f9a-4f7c-9043-52b7cca64df9"]
+    assert (
+        found[0].provenance.dataset_identifier == "8a1f5eb3-dca4-4ba5-8d84-cf6a31a56bff"
+    )
+    assert found[0].provenance.query_parameters["q"] == (
+        "(title_string:*小学校* OR tags:*小学校* OR notes:*小学校* OR res_description:*小学校*)"
+        " AND NOT ((title_string:*小学校* OR tags:*小学校*))"
+    )
+    assert found[0].metadata.raw["area"] == "北海道"
+    assert found[0].format == "geojson"
+    assert "小学校" in found[0].metadata.raw["notes"]
+    assert found[0].access_plan is not None
+    assert found[0].access_plan.uri == found[0].uri
