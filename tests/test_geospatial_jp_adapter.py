@@ -450,7 +450,7 @@ def test_comma_separated_areas_and_tag_only_matches_precede_broader_tiers() -> N
     results = adapter(client).search(SearchQuery(text="河川", area="島根県", limit=20))
     assert ids(results) == ["multi", "tagged", "regional", "national"]
     assert results[0].metadata.raw["area"] == "北海道, 島根県,島根県_松江市"
-    assert len(client.calls) == 12
+    assert len(client.calls) == 7
     assert all("fq" in call or " AND " in call["q"] for call in client.calls)
     assert "中国地方" in client.calls[2]["fq"]
     assert "日本全国" in client.calls[4]["fq"]
@@ -488,7 +488,7 @@ def test_no_regional_candidates_returns_empty_without_unrestricted_search() -> N
     assert (
         adapter(client).search(SearchQuery(text="河川", area="島根県", limit=20)) == ()
     )
-    assert len(client.calls) == 12
+    assert len(client.calls) == 7
     assert all("fq" in call or " AND " in call["q"] for call in client.calls)
 
 
@@ -620,6 +620,75 @@ def test_description_fallback_pages_after_region_and_format_checks() -> None:
     assert all(" AND NOT " in call["q"] for call in client.calls[6:])
     assert result[0].provenance.query_parameters["start"] == 1
     assert result[0].formats == frozenset({"geojson"})
+    # The first compact response is incomplete, so exact staged paging resumes.
+    assert 'area:"全国"' in client.calls[6]["q"]
+    assert "fq" in client.calls[7]
+
+
+def test_compact_description_preserves_regional_stages_and_provenance() -> None:
+    exact = package("exact", "北海道_札幌市")
+    exact["resources"] = [
+        {"id": "exact-1", "format": "CSV"},
+        {"id": "exact-2", "format": "CSV"},
+    ]
+    client = Client(
+        [],
+        description_packages=[
+            package("national", "全国"),
+            package("pref", "北海道"),
+            package("unrelated", "北海道_旭川市"),
+            exact,
+        ],
+    )
+    result = adapter(client).search(
+        SearchQuery(text="学校", area="北海道札幌市", limit=10)
+    )
+    assert ids(result) == ["exact-1", "exact-2", "pref", "national"]
+    assert len(client.calls) == 9
+    assert all(item.provenance.query_parameters == client.calls[-1] for item in result)
+
+
+def test_compact_description_invalid_count_falls_back() -> None:
+    client = Client([], description_packages=[package("school", "北海道")])
+
+    def get_json(url: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        if " AND NOT " in params["q"] and 'area:"全国"' in params["q"]:
+            return {"success": True, "result": {"count": False, "results": []}}
+        return client(url, params)
+
+    result = GeospatialJpAdapter(get_json, endpoint="https://example.test").search(
+        SearchQuery(text="学校", area="北海道", limit=10)
+    )
+    assert ids(result) == ["school"]
+
+
+def test_compact_description_query_failure_falls_back() -> None:
+    client = Client([], description_packages=[package("school", "北海道")])
+
+    def get_json(url: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        if " AND NOT " in params["q"] and 'area:"全国"' in params["q"]:
+            raise OSError("compact request rejected")
+        return client(url, params)
+
+    result = GeospatialJpAdapter(get_json, endpoint="https://example.test").search(
+        SearchQuery(text="学校", area="北海道", limit=10)
+    )
+    assert ids(result) == ["school"]
+
+
+def test_compact_description_invalid_package_falls_back_to_staged_response() -> None:
+    client = Client([], description_packages=[package("school", "北海道")])
+
+    def get_json(url: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        if " AND NOT " in params["q"] and 'area:"全国"' in params["q"]:
+            return {"success": True, "result": {"count": 1, "results": [None]}}
+        return client(url, params)
+
+    result = GeospatialJpAdapter(get_json, endpoint="https://example.test").search(
+        SearchQuery(text="学校", area="北海道", limit=10)
+    )
+    assert ids(result) == ["school"]
+    assert len(client.calls) == 12
 
 
 def test_description_fallback_without_region_keeps_first_page_limit_and_no_unneeded_calls() -> (
@@ -661,10 +730,16 @@ def test_observed_sapporo_elementary_school_is_found_by_description(
     assert (
         found[0].provenance.dataset_identifier == "8a1f5eb3-dca4-4ba5-8d84-cf6a31a56bff"
     )
-    assert found[0].provenance.query_parameters["q"] == (
-        "(title_string:*小学校* OR tags:*小学校* OR notes:*小学校* OR res_description:*小学校*)"
-        " AND NOT ((title_string:*小学校* OR tags:*小学校*))"
+    assert found[0].provenance.query_parameters == client.calls[-1]
+    assert (
+        found[0]
+        .provenance.query_parameters["q"]
+        .startswith(
+            "((title_string:*小学校* OR tags:*小学校* OR notes:*小学校* OR res_description:*小学校*)"
+            " AND NOT ((title_string:*小学校* OR tags:*小学校*))) AND ("
+        )
     )
+    assert len(client.calls) == 9
     assert found[0].metadata.raw["area"] == "北海道"
     assert found[0].format == "geojson"
     assert "小学校" in found[0].metadata.raw["notes"]

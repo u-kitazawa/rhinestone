@@ -1,11 +1,15 @@
 """Provider-local discovery for G Spatial Information Center CKAN datasets."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from itertools import zip_longest
 from typing import Any, cast
 
-from ....errors import ConfigValidationError, ProviderResponseError
+from ....errors import (
+    ConfigValidationError,
+    ProviderMetadataError,
+    ProviderResponseError,
+)
 from ....models import (
     ProviderSearchResults,
     Reference,
@@ -194,6 +198,19 @@ def _area_searches(
     return tuple(groups)
 
 
+_SearchStage = tuple[tuple[dict[str, str], frozenset[int]], ...]
+
+
+def _compact_area_query(text: str, stages: tuple[_SearchStage, ...]) -> str:
+    """Factor out repeated text from the union of the existing regional routes."""
+    region_clauses = [
+        params["fq"] if "fq" in params else params["q"][len(text) + len(" AND ") :]
+        for stage in stages
+        for params, _ in stage
+    ]
+    return f"({text}) AND (" + " OR ".join(region_clauses) + ")"
+
+
 class GeospatialJpAdapter(ProviderAdapter):
     """Rank G Spatial candidates locally while retaining resource-level results.
 
@@ -271,20 +288,11 @@ class GeospatialJpAdapter(ProviderAdapter):
             # Exclude normal matches at the API, including ones outside the first
             # page. The actual q stored in provenance distinguishes the passes.
             queries.append(f"{expanded} AND NOT ({primary})")
-        stages = (
-            stage
-            for text in queries
-            for stage in (
-                _area_searches(query.area, text)
-                if query.area is not None
-                else ((({"q": text}, frozenset({0})),),)
-            )
-        )
         seen_packages: set[str] = set()
         seen_resources: set[str] = set()
         found: list[Resource] = []
         diagnostics: list[SearchDiagnostic] = []
-        for stage in stages:
+        for stage, prefetched in self._search_stages(endpoint, query, queries, terms):
             offsets = [0] * len(stage)
             active = [True] * len(stage)
             while any(active):
@@ -293,9 +301,13 @@ class GeospatialJpAdapter(ProviderAdapter):
                     if not active[index]:
                         continue
                     request = {**params, "rows": 100, "start": offsets[index]}
-                    response = self._object(
-                        self._ckan.action(endpoint, "package_search", request),
-                        "G Spatial search result",
+                    response = (
+                        prefetched
+                        if prefetched is not None
+                        else self._object(
+                            self._ckan.action(endpoint, "package_search", request),
+                            "G Spatial search result",
+                        )
                     )
                     packages = package_objects(
                         response.get("results"), self.adapter_type, diagnostics
@@ -383,3 +395,66 @@ class GeospatialJpAdapter(ProviderAdapter):
                 if query.limit is None:
                     break
         return search_results(found, diagnostics)
+
+    def _search_stages(
+        self,
+        endpoint: str,
+        query: SearchQuery,
+        queries: list[str],
+        terms: tuple[str, ...],
+    ) -> Iterator[tuple[_SearchStage, JsonObject | None]]:
+        """Use one complete regional response for a bounded single-term supplement.
+
+        The primary queries and the unbounded first-page contract are unchanged.
+        A partial compact response cannot establish regional priority globally;
+        retain the existing staged paging in that case.
+        """
+        for index, text in enumerate(queries):
+            if query.area is None:
+                yield (({"q": text}, frozenset({0})),), None
+                continue
+            stages = _area_searches(query.area, text)
+            if index == 1 and query.limit is not None and len(terms) == 1:
+                params = {"q": _compact_area_query(text, stages)}
+                response: JsonObject
+                try:
+                    response = self._object(
+                        self._ckan.action(
+                            endpoint,
+                            "package_search",
+                            {**params, "rows": 100, "start": 0},
+                        ),
+                        "G Spatial compact search result",
+                    )
+                except (ProviderMetadataError, ProviderResponseError):
+                    # The optional optimized query may be unsupported. Only
+                    # successful original searches may recover from this error.
+                    response = cast(JsonObject, {})
+                count = cast(object, response.get("count"))
+                raw = cast(object, response.get("results"))
+                if (
+                    type(count) is int
+                    and isinstance(raw, list)
+                    and count == len(cast(list[Any], raw))
+                    and all(isinstance(item, Mapping) for item in cast(list[Any], raw))
+                ):
+                    packages = cast(list[JsonObject], raw)
+                    for stage in stages:
+                        priorities = frozenset(value for _, p in stage for value in p)
+                        selected = [
+                            p
+                            for p in packages
+                            if _area_priority(p, query.area) in priorities
+                        ]
+                        # This is an in-memory partition, not another API query.
+                        # Provenance retains the actual compact request.
+                        yield (
+                            ((params, priorities),),
+                            {
+                                "count": len(selected),
+                                "results": selected,
+                            },
+                        )
+                    continue
+            for stage in stages:
+                yield stage, None
