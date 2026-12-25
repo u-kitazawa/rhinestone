@@ -35,6 +35,7 @@ class ProviderId(str, Enum):
     ODPT = "odpt"
     MLIT_DPF = "mlit-dpf"
     SEARCH_CKAN_JP = "search-ckan-jp"
+    KSJ = "ksj"
     JAXA_GSMAP_PREVIEW = "jaxa-gsmap-preview"
     JAXA_AW3D_PREVIEW = "jaxa-aw3d-preview"
     JAXA_HRLULC_PREVIEW = "jaxa-hrlulc-preview"

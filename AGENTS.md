@@ -27,7 +27,7 @@
 - アクセスパイプライン `search -> Resource -> open -> Runtime Adapter -> Data`。直接指定は `Reference -> Provider Adapter.load -> Resource`、転送は `plan(Resource) -> AccessPlan -> open(plan)` を維持する。
 - 責務を分離する。Provider Adapter は配信元を解釈し、配信単位の Reference・Resource・AccessPlan を生成する。Runtime Adapter は選択済み AccessPlan を既存 OSS 向けに翻訳し、Resource の選択は行わない。
 - プロバイダー固有の振る舞いを Domain 層に持ち込まない。フォーマットやプロトコル処理を再実装するのではなく、既存の標準や OSS ライブラリを優先する。
-- 暗黙のフォーマット変換、URL の推測、HTML スクレイピングを避ける。検索は Search Coordinator と検索 Capability を持つ Provider Adapter が公式 API を通して行う。確実に判断できない場合は、明示的に失敗させるかオプトインを要求する。
+- 暗黙のフォーマット変換、URL の推測、HTML スクレイピングを避ける。検索は Search Coordinator と検索 Capability を持つ Provider Adapter が公式 API を通して行う。確実に判断できない場合は、明示的に失敗させるかオプトインを要求する。例外として、公式の一覧APIがない国土数値情報は、保守者が`scripts/generate_ksj_index.py`で公式ページから同梱一覧を生成する（所有者承認。実行時のHTML解析はしない）。
 - 異なる失敗原因を `RuntimeError` にまとめず、それぞれ異なるエラー型を使用する。
 - 解決処理を決定的かつ説明可能に保つ。同じ Reference、メタデータ、Capability からは同じ `AccessPlan` が生成されなければならない。
 

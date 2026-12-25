@@ -461,6 +461,12 @@ def _build_odpt(provider: Provider, context: ProviderAdapterContext) -> Provider
     )
 
 
+def _build_ksj(provider: Provider, context: ProviderAdapterContext) -> ProviderAdapter:
+    from .adapters.provider.ksj import KsjAdapter
+
+    return KsjAdapter(**_settings(provider, ("endpoint",)))
+
+
 def _build_direct(
     provider: Provider, context: ProviderAdapterContext
 ) -> ProviderAdapter:
@@ -485,6 +491,7 @@ BUILTIN_PROVIDER_ADAPTER_FACTORIES: Mapping[
     "estat-gis": _build_estat,
     "dcat": _build_dcat,
     "odpt": _build_odpt,
+    "ksj": _build_ksj,
 }
 
 

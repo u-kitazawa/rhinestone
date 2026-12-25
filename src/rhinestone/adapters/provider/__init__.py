@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .estat_gis import EstatGisAdapter
     from .geospatial_jp import GeospatialJpAdapter
     from .gsi_fundamental import GsiFundamentalAdapter
+    from .ksj import KsjAdapter
     from .mlit_dpf import MlitDpfAdapter
     from .odpt import OdptAdapter
     from .ogc import OgcFeaturesAdapter
@@ -28,6 +29,7 @@ _EXPORTS = {
     "GsiFundamentalAdapter": ".gsi_fundamental",
     "JsonGetter": ".base",
     "JsonObject": ".base",
+    "KsjAdapter": ".ksj",
     "MlitDpfAdapter": ".mlit_dpf",
     "OdptAdapter": ".odpt",
     "OgcFeaturesAdapter": ".ogc",
@@ -58,6 +60,7 @@ __all__ = [
     "GsiFundamentalAdapter",
     "JsonGetter",
     "JsonObject",
+    "KsjAdapter",
     "MlitDpfAdapter",
     "OdptAdapter",
     "OgcFeaturesAdapter",

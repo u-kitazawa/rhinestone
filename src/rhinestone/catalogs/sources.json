@@ -217,6 +217,13 @@
         "max_documents": 2
       },
       "name": "JAXA_HRLULC_PREVIEW"
+    },
+    "ksj": {
+      "adapter_type": "ksj",
+      "settings": {
+        "endpoint": "https://nlftp.mlit.go.jp/ksj"
+      },
+      "name": "KSJ"
     }
   }
 }
