@@ -20,6 +20,37 @@ AccessPlanがない検索結果はReferenceからloadしてから実行します
 形式を確定できない場合は`RuntimeAdapterUnavailableError`となり、別の形式やRuntimeへ
 自動で切り替えません。Rhinestoneはデータ解析や形式変換を行いません。
 
+## ZIPと明示形式
+
+`format`は中のデータの形式、`archive`はそれを包むコンテナです。ZIP内のShapefileは
+次のように指定します。
+
+```python
+from rhinestone import Reference, configure
+
+app = configure()
+resource = app.load(
+    Reference(
+        "direct",
+        parameters={
+            "uri": "https://example.invalid/boundary.zip",
+            "format": "shapefile",
+            "archive": "zip",
+        },
+    )
+)
+frame = app.open(resource, "pyogrio", runtime=pyogrio)
+```
+
+検索結果の`format`が`zip`の場合は、中の形式が宣言されていないため`open()`できません。
+配布元で中の形式を確認し、`resource.uri`を使って上の形で指定し直します。
+
+`format`は利用者またはProviderの宣言で、Runtime Adapterの選択に使います。Rhinestoneは
+ファイルの中身と照合せず、不一致の警告も出しません。pyogrioやGDALは中身から形式を
+自動判定することがあるため、たとえばShapefileを`geojson`と宣言しても読める場合があります。
+読めた結果は宣言が正しいことを意味しません。Runtimeが読めない場合は
+`ResourceAccessError`になります。
+
 ## 既知の対象を読み込む
 
 ```python
