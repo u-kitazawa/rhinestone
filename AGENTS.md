@@ -6,6 +6,10 @@
 - 文書の対象と更新規則は[貢献ガイド](CONTRIBUTING.md#ドキュメントの更新)に従う。設計課題・未完了事項はGitHub Issues、過去の仕様はGit履歴で追跡する。公開APIは実装、テスト、利用者向けガイド、APIリファレンスを一致させる。
 - Core に GDAL、Rasterio、pyogrio 等を実行時依存関係として追加しない。利用者が所有する依存は callback/factory で注入する。
 
+## 作業キュー
+
+- 定期実行や自律開発では、[issue-queue skill](.agents/skills/issue-queue/SKILL.md)に従ってGitHub Issuesを扱う。所有者から直接依頼された作業は、その依頼を優先する。
+
 ## 開発コマンド
 
 - `uv sync --dev` でプロジェクトと開発ツールをインストールする。
