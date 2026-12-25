@@ -23,6 +23,18 @@ class AuthorizingRuntimeAdapter(Protocol):
         ...
 
 
+def _container_hint(plan: AccessPlan) -> str:
+    """Tell how to declare a delivery whose plan names only its container."""
+    if plan.format != "zip":
+        return ""
+    return (
+        ". The plan declares only the 'zip' container and Rhinestone does not "
+        "inspect its contents. Declare the data format inside the archive, for "
+        "example Reference('direct', parameters={'uri': resource.uri, "
+        "'format': 'shapefile', 'archive': 'zip'})"
+    )
+
+
 class RuntimeAdapterSelector:
     """Select the highest-priority compatible runtime adapter."""
 
@@ -59,7 +71,7 @@ class RuntimeAdapterSelector:
             if not compatible:
                 raise RuntimeAdapterUnavailableError(
                     f"Runtime adapter {requested!r} is unavailable or "
-                    "incompatible with the selected plan"
+                    f"incompatible with the selected plan{_container_hint(plan)}"
                 )
         else:
             compatible = [
@@ -68,7 +80,7 @@ class RuntimeAdapterSelector:
         if not compatible:
             raise RuntimeAdapterUnavailableError(
                 "No runtime adapter supports the selected plan with the "
-                "registered adapters"
+                f"registered adapters{_container_hint(plan)}"
             )
         return max(
             compatible,
