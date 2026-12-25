@@ -207,3 +207,17 @@ def test_station_word_skips_railway_track_layers() -> None:
     (station,) = source.search(SearchQuery(text="鉄道駅"))
 
     assert station.title.endswith("Station")
+
+
+def test_municipal_layers_are_limited_to_the_requested_municipality() -> None:
+    datasets = {"A29-2019": {"title": "用途地域データ", "page": "p", "terms": None}}
+    files = tuple(
+        _file("A29-2019", "愛知", 2019, "A29-19_23", "geojson", layer)
+        for layer in ("愛知県名古屋市", "愛知県豊橋市")
+    )
+    source = KsjAdapter(_ENDPOINT, ksj_module.KsjIndex("x", datasets, files))
+
+    (nagoya,) = source.search(SearchQuery(text="用途地域", area="愛知県名古屋市"))
+
+    assert nagoya.title.endswith("愛知県名古屋市")
+    assert len(source.search(SearchQuery(text="用途地域", area="愛知県"))) == 2

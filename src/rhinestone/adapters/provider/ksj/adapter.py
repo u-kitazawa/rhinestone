@@ -83,6 +83,13 @@ def _aliases(code: str, layer: str | None) -> str:
     return _ALIASES.get(base, "")
 
 
+def _other_municipality(layer: str | None, area: str | None) -> bool:
+    """Whether a per-municipality layer is outside the requested municipality."""
+    if layer is None or area is None or not _PREFECTURE.match(layer):
+        return False
+    return not _PREFECTURE.fullmatch(area) and layer != area
+
+
 def _identifier(entry: _Entry) -> str:
     """Layers of one ZIP share its URI, so they are told apart by member."""
     uri, member = entry[4], entry[6]
@@ -131,7 +138,7 @@ class KsjAdapter(ProviderAdapter):
         excluded: list[bool] = []
         for entry in index.files:
             code, area, year, name, _, format_name, _, layer = entry
-            if areas and area not in areas:
+            if areas and area not in areas or _other_municipality(layer, query.area):
                 continue
             title = str(index.datasets[code]["title"])
             haystack = (
