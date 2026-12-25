@@ -64,7 +64,10 @@ def test_ckan_empty_query_omits_optional_action_parameters() -> None:
         {search_url: {"success": True, "result": {"results": []}}}
     )
 
-    assert CkanAdapter(endpoint=endpoint, get_json=client).search(SearchQuery()) == ()
+    assert (
+        list(CkanAdapter(endpoint=endpoint, get_json=client).search(SearchQuery()))
+        == []
+    )
     assert client.calls == [(search_url, {})]
 
 

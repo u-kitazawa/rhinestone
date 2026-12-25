@@ -695,11 +695,14 @@ class SearchDiagnostic:
     """Explain how one source participated in a federated search.
 
     ``reason`` is normally ``unsupported``, ``missing_required``,
-    ``area_resolution_failed``, ``provider_failure``, ``partial_search``, or ``item_skipped``.
+    ``area_resolution_failed``, ``provider_failure``, ``partial_search``, ``item_skipped``,
+    ``format_excluded``, or ``empty_response``.
     For provider failures, ``failure_type`` distinguishes metadata retrieval,
     response interpretation, and unavailable credentials without exposing raw
     exceptions in search results. Item-scoped diagnostics identify the skipped
     provider resource and expose a stable machine-readable ``detail``.
+    ``excluded_count`` is the number of deliveries a ``format_excluded``
+    diagnostic removed from the range that was actually inspected.
     """
 
     source_id: str
@@ -709,8 +712,16 @@ class SearchDiagnostic:
     failure_type: str | None = None
     resource_identifier: str | None = None
     detail: str | None = None
+    excluded_count: int | None = None
 
     def __post_init__(self) -> None:
+        if self.excluded_count is not None and (
+            type(self.excluded_count) is not int or self.excluded_count < 0
+        ):
+            raise ConfigValidationError(
+                "search diagnostic excluded_count must be a non-negative integer "
+                "or None"
+            )
         if not self.source_id:
             raise ConfigValidationError(
                 "search diagnostic source_id must be non-empty; identify the "

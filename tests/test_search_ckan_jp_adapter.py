@@ -451,7 +451,10 @@ def test_search_ckan_jp_escapes_user_syntax(term: str) -> None:
         calls.append(dict(params))
         return {"success": True, "result": {"results": []}}
 
-    assert SearchCkanJpAdapter(get_json=get_json).search(SearchQuery(text=term)) == ()
+    assert (
+        list(SearchCkanJpAdapter(get_json=get_json).search(SearchQuery(text=term)))
+        == []
+    )
     escaped = (
         "".join("\\" + char for char in term) if term != "title:*" else "title\\:\\*"
     )
@@ -575,7 +578,10 @@ def test_search_ckan_jp_snapshot_area_names_preserve_identity(
         calls.append(dict(params))
         return {"success": True, "result": {"results": []}}
 
-    assert SearchCkanJpAdapter(get_json=get_json).search(SearchQuery(text=name)) == ()
+    assert (
+        list(SearchCkanJpAdapter(get_json=get_json).search(SearchQuery(text=name)))
+        == []
+    )
     assert calls[0]["q"] == " AND ".join(
         f'(xckan_title:"{term}"^8 OR xckan_title:*{term}*^4 OR "{term}")'
         for term in terms
@@ -654,12 +660,10 @@ def test_search_ckan_jp_queries_match_observed_service_requests() -> None:
             calls.append(dict(params))
             return {"success": True, "result": {"count": 0, "results": []}}
 
-        assert (
-            SearchCkanJpAdapter(get_json=get_json).search(
-                SearchQuery(text=case["text"], limit=10)
-            )
-            == ()
+        results = SearchCkanJpAdapter(get_json=get_json).search(
+            SearchQuery(text=case["text"], limit=10)
         )
+        assert list(results) == []
         assert calls == [case["after"]["request"]]
     river = observations["cases"]["river"]
     assert river["after"]["top_datasets"][0]["xckan_title"] == "河川"
@@ -750,7 +754,7 @@ def test_search_ckan_jp_exhausts_large_filtered_search_in_fewer_requests() -> No
     results = SearchCkanJpAdapter(get_json=get_json).search(
         SearchQuery(text="人口", format=(Format.GEOJSON,), limit=10)
     )
-    assert results == ()
+    assert list(results) == []
     assert calls == [(0, 10), *((i, 100) for i in range(10, 1310, 100)), (1310, 32)]
 
 
@@ -769,4 +773,7 @@ def test_search_ckan_jp_filters_before_building_unmatched_deliveries(
     results = adapter.search(SearchQuery(text="river", format=(Format.KML,)))
     assert isinstance(results, ProviderSearchResults)
     assert not results
-    assert [d.detail for d in results.diagnostics] == ["invalid_resource_url"]
+    assert [d.detail for d in results.diagnostics] == [
+        "invalid_resource_url",
+        "format_mismatch",
+    ]

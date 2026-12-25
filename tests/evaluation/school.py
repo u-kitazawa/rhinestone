@@ -39,7 +39,11 @@ def describe(run: Row) -> Row:
         ),
         None,
     )
-    complete = run["status"] in ("ok", "empty") and not run.get("diagnostics")
+    # These explain an outcome of a finished search; they do not leave it open.
+    complete = run["status"] in ("ok", "empty") and all(
+        d["reason"] in {"empty_response", "format_excluded"}
+        for d in run.get("diagnostics", [])
+    )
     return {
         "provider": run["provider"],
         "query": run["query"],
