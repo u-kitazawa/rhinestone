@@ -20,6 +20,7 @@ from rhinestone.representations import (
         (" GeoPackage ", "gpkg"),
         ("GTiff", "geotiff"),
         ("TIFF", "geotiff"),
+        ("SHAPE", "shapefile"),
         ("GeoJSON", "geojson"),
         ("", None),
         ("  ", None),

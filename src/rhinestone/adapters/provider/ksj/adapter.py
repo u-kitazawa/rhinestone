@@ -31,6 +31,16 @@ from ....resolution import resource_from_delivery
 from ..base import ProviderAdapter
 
 _DEFAULT_LIMIT = 50
+# Everyday words for what a dataset's official definition covers but its title
+# does not say, keyed by dataset code without the edition suffix.
+_ALIASES: Mapping[str, str] = {
+    "A27": "学区 通学区域",
+    "A32": "学区 通学区域",
+    "N02": "鉄道駅",
+    "P14": "保育所",
+    "P20": "避難所",
+    "S12": "鉄道駅",
+}
 _PREFECTURE = re.compile(r"北海道|東京都|京都府|大阪府|.{2,3}県")
 
 
@@ -63,6 +73,14 @@ def _area_names(area: str) -> tuple[str, ...]:
     prefecture = match.group()
     label = prefecture if prefecture == "北海道" else prefecture[:-1]
     return (label, "全国")
+
+
+def _aliases(code: str, layer: str | None) -> str:
+    base = code.split("-")[0]
+    # The railway archive also delivers track sections, which are not stations.
+    if base == "N02" and layer is not None and "Station" not in layer:
+        return ""
+    return _ALIASES.get(base, "")
 
 
 def _identifier(entry: _Entry) -> str:
@@ -117,7 +135,8 @@ class KsjAdapter(ProviderAdapter):
                 continue
             title = str(index.datasets[code]["title"])
             haystack = (
-                f"国土数値情報 {code} {title} {area} {year}年 {name} {layer}".casefold()
+                f"国土数値情報 {code} {title} {area} {year}年 {name} {layer} "
+                f"{_aliases(code, layer)}".casefold()
             )
             if not all(
                 term in haystack or term.rstrip("都府県") == area for term in terms
