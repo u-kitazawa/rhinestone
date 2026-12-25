@@ -125,7 +125,7 @@ def test_area_without_projection_is_reported_and_not_silently_lost() -> None:
     source = Searchable("limit-only", frozenset({"limit"}))
 
     results = SearchCoordinator((source,), AreaKnowledge()).search(
-        SearchQuery(area="神奈川県", limit=1)
+        SearchQuery(area="神奈川県", limit=1, providers=["limit-only"])
     )
 
     assert source.queries == [SearchQuery(limit=1)]

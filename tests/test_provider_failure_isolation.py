@@ -72,7 +72,13 @@ def test_public_search_preserves_healthy_provider_after_transport_failure(
         credentials={"fixture": lambda: "fixture-secret"},
     )
 
-    results = app.search(text="fixture", bbox=(139, 35, 140, 36), limit=1)
+    results = app.search(
+        text="fixture",
+        bbox=(139, 35, 140, 36),
+        limit=1,
+        # Explicit selection keeps Providers that ignore one of the conditions.
+        providers=("failing", "healthy"),
+    )
 
     assert len(calls) == 1
     assert results.keys() == ("healthy",)

@@ -38,7 +38,11 @@ def test_parallel_search_keeps_results_diagnostics_and_timings_in_catalog_order(
             )
 
     results = SearchCoordinator((First(), Second(), Third())).search(
-        SearchQuery(text="river", bbox=(139, 35, 140, 36))
+        SearchQuery(
+            text="river",
+            bbox=(139, 35, 140, 36),
+            providers=["first", "second", "third"],
+        )
     )
 
     assert results.keys() == ("first", "third")
