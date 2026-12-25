@@ -275,6 +275,26 @@ for diagnostic in results.diagnostics:
     )
 ```
 
+### 0件や件数不足の理由
+
+0件は配布が存在しないことを意味しません。次の`reason`で理由を区別します。
+
+| `reason` / `detail` | 起きたこと | 次にできること |
+|---|---|---|
+| `empty_response` | Providerは正常に応答し、該当するDatasetが0件だった | 検索語や地域を変える。別のProviderを使う |
+| `format_excluded` / `format_mismatch` | `excluded_count`件の配布が指定と異なる形式を宣言していた | `format`を広げるか省略する |
+| `format_excluded` / `unverified_format` | `excluded_count`件の配布は形式が未確認（形式の宣言なし、`zip`、`url`） | `format`を省略し、`resource.formats`と配布元を確認する |
+| `unsupported` / `missing_required` | 条件がProviderへ適用されなかった | `skipped_conditions` / `missing_conditions`を確認する |
+| `partial_search` | 取得範囲の一部しか確認していない | `limit`を指定するか、`detail`に応じて条件を変える |
+| `provider_failure` | Providerの取得・解釈に失敗した | 時間をおいて再試行するか、Credentialを確認する |
+
+`excluded_count`は実際に確認した範囲の件数です。`limit`に達した後や未取得pageの配布は
+含みません。未確認の配布は結果に混ぜません。`empty_response`は組み込みの汎用CKAN、
+PLATEAU、G空間情報センター、search.ckan.jpが返します。`partial_search` /
+`first_page_only`は同じProviderが`limit=None`で後続pageを残した場合に返します。
+MLIT DPFのように検索前に形式で対象を絞るProviderは、除外件数を返しません。
+理由のdiagnosticがない0件は、上記のいずれにも分類できない場合です。
+
 指定条件とProviderの対応が一つもないProviderは、空の検索を実行せずスキップします。Providerに必須条件がある場合、その条件が指定されていないProviderも検索せずスキップします。`diagnostic.reason`は通常`unsupported`または`missing_required`で、後者では`missing_conditions`に不足条件が入ります。地名を解決できなかった場合は`area_resolution_failed`です。
 
 Providerの通信・metadata取得・response解釈に失敗した場合は、失敗したProviderだけを隔離し、他のProviderの検索結果を返します。この場合は`reason="provider_failure"`となり、`failure_type`に`metadata`または`response`が入ります。検索に必要なCredentialが未登録の場合も同様に隔離し、`failure_type="credential"`を返します。これにより、APIキーを設定していない組み込みProviderがあっても、他のProviderの横断検索は継続します。Provider障害の診断には例外メッセージやtracebackを含めません。全Providerがこの種の障害になった場合も、空の`SearchResults`と診断を返します。一方、検索クエリの検証失敗、Credential factoryの故障、予期しないプログラムエラーはProvider障害として握りつぶしません。

@@ -4,6 +4,12 @@ from collections.abc import Callable, Mapping
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from ..._search_diagnostics import (
+    empty_response,
+    first_page_only,
+    format_exclusions,
+    is_unverified_format,
+)
 from ..._uri import is_valid_http_authority
 from ...errors import ProviderResponseError
 from ...models import (
@@ -120,6 +126,17 @@ class CkanClient:
             return ()
         found: list[Resource] = []
         diagnostics: list[SearchDiagnostic] = []
+        excluded: dict[object, bool] = {}
+
+        def finish() -> tuple[Resource, ...] | ProviderSearchResults:
+            return search_results(
+                found,
+                [
+                    *diagnostics,
+                    *format_exclusions(self.adapter_type, excluded.values()),
+                ],
+            )
+
         start = 0
         while True:
             page_params = dict(params)
@@ -163,22 +180,28 @@ class CkanClient:
                         endpoint,
                         query,
                         diagnostics,
+                        excluded,
                         invalid_resource_url=index in invalid_urls,
                     )
                     if item is None:
                         continue
                     found.append(item)
                     if query.limit is not None and len(found) == query.limit:
-                        return search_results(found, diagnostics)
+                        return finish()
+            if start == 0 and not packages and result.get("count", 0) == 0:
+                diagnostics.append(empty_response(self.adapter_type))
             if query.limit is None:
-                return search_results(found, diagnostics)
+                total = result.get("count")
+                if type(total) is int and total > len(packages):
+                    diagnostics.append(first_page_only(self.adapter_type))
+                return finish()
             total = result.get("count")
             if type(total) is not int or total < 0:
                 raise ProviderResponseError(
                     "CKAN search result count must be an integer"
                 )
             if start + len(packages) >= total:
-                return search_results(found, diagnostics)
+                return finish()
             if not packages:
                 raise ProviderResponseError(
                     "CKAN search result is empty before its declared count"
@@ -192,6 +215,7 @@ class CkanClient:
         endpoint: str,
         query: SearchQuery,
         diagnostics: list[SearchDiagnostic],
+        excluded: dict[object, bool],
         *,
         invalid_resource_url: bool = False,
     ) -> Resource | None:
@@ -217,15 +241,19 @@ class CkanClient:
                 )
             )
             return None
-        return self._resource_result(package, resource, endpoint, query)
+        if query.format is not None:
+            formats = _declared_formats(resource)
+            if not matches_query_formats(formats, query):
+                excluded[resource_id] = is_unverified_format(formats)
+                return None
+        return self._resource_result(package, resource, endpoint)
 
     def _resource_result(
         self,
         package: JsonObject,
         resource: JsonObject,
         endpoint: str,
-        query: SearchQuery,
-    ) -> Resource | None:
+    ) -> Resource:
         """Expand one declared CKAN resource without changing package metadata."""
         # search_resource_result has already validated the resource identity.
         resource_id = cast(str, resource["id"])
@@ -233,11 +261,6 @@ class CkanClient:
         format_name = canonical_format(resource.get("format")) or (
             format_from_media_type(media_type)
         )
-        formats: frozenset[str] = (
-            frozenset({format_name}) if format_name else frozenset()
-        )
-        if query.format is not None and not matches_query_formats(formats, query):
-            return None
         package_id = _optional_string(package.get("id"))
         raw_uri = resource.get("url")
         if isinstance(raw_uri, str) and raw_uri:
@@ -359,6 +382,13 @@ def search_results(
     if diagnostics:
         return ProviderSearchResults(results, tuple(diagnostics))
     return results
+
+
+def _declared_formats(resource: JsonObject) -> frozenset[str]:
+    format_name = canonical_format(resource.get("format")) or (
+        format_from_media_type(_optional_string(resource.get("mimetype")))
+    )
+    return frozenset({format_name}) if format_name else frozenset()
 
 
 def matches_query_formats(formats: frozenset[str], query: SearchQuery) -> bool:

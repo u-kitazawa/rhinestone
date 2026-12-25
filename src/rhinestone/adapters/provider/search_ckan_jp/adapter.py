@@ -4,6 +4,12 @@ from collections import Counter, deque
 from collections.abc import Iterator, Mapping
 from typing import Any, cast
 
+from ...._search_diagnostics import (
+    empty_response,
+    first_page_only,
+    format_exclusions,
+    is_unverified_format,
+)
 from ...._uri import is_valid_http_authority
 from ....errors import (
     ConfigValidationError,
@@ -78,6 +84,17 @@ class SearchCkanJpAdapter(ProviderAdapter):
             params["rows"] = min(100, max(10, query.limit))
         found: list[Resource] = []
         diagnostics: list[SearchDiagnostic] = []
+        excluded: dict[object, bool] = {}
+
+        def finish() -> tuple[Resource, ...] | ProviderSearchResults:
+            return self._search_results(
+                found,
+                [
+                    *diagnostics,
+                    *format_exclusions(self.adapter_type, excluded.values()),
+                ],
+            )
+
         seen: set[tuple[str | None, str | None, str | None, str | None, str | None]] = (
             set()
         )
@@ -90,7 +107,7 @@ class SearchCkanJpAdapter(ProviderAdapter):
                     continue
                 items: deque[Resource] = deque()
                 for item in self._package_results(
-                    package, endpoint, page_params, diagnostics, query
+                    package, endpoint, page_params, diagnostics, query, excluded
                 ):
                     identity = (
                         optional_string(package.get("xckan_id"))
@@ -121,11 +138,11 @@ class SearchCkanJpAdapter(ProviderAdapter):
                 for items in batches:
                     found.append(items.popleft())
                     if query.limit is not None and len(found) == query.limit:
-                        return self._search_results(found, diagnostics)
+                        return finish()
                     if items:
                         remaining.append(items)
                 batches = remaining
-        return self._search_results(found, diagnostics)
+        return finish()
 
     def _pages(
         self,
@@ -161,7 +178,12 @@ class SearchCkanJpAdapter(ProviderAdapter):
                         package_objects(group, self.adapter_type, diagnostics),
                         page_params,
                     )
+            if start == 0 and not received and result.get("count", 0) == 0:
+                diagnostics.append(empty_response(self.adapter_type))
             if group_size is None:
+                total = result.get("count")
+                if type(total) is int and total > received:
+                    diagnostics.append(first_page_only(self.adapter_type))
                 return
             total = result.get("count")
             if type(total) is not int or total < 0:
@@ -202,8 +224,10 @@ class SearchCkanJpAdapter(ProviderAdapter):
         params: dict[str, Any],
         diagnostics: list[SearchDiagnostic] | None = None,
         query: SearchQuery | None = None,
+        excluded: dict[object, bool] | None = None,
     ) -> tuple[Resource, ...]:
         diagnostics = [] if diagnostics is None else diagnostics
+        excluded = {} if excluded is None else excluded
         package_id = optional_string(package.get("xckan_original_id"))
         if package_id is None:
             package_id = optional_string(package.get("id"))
@@ -267,6 +291,9 @@ class SearchCkanJpAdapter(ProviderAdapter):
                 and query.format is not None
                 and not self._matches_query_formats(frozenset({format_name}), query)
             ):
+                excluded[(package_id, resource_id, uri)] = is_unverified_format(
+                    {format_name}
+                )
                 continue
             metadata = Metadata(
                 title=title,

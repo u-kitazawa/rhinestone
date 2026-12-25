@@ -5,6 +5,11 @@ from dataclasses import replace
 from itertools import zip_longest
 from typing import Any, cast
 
+from ...._search_diagnostics import (
+    empty_response,
+    first_page_only,
+    format_exclusions,
+)
 from ....errors import ConfigValidationError, ProviderResponseError
 from ....models import (
     ProviderSearchResults,
@@ -271,6 +276,19 @@ class GeospatialJpAdapter(ProviderAdapter):
         seen_resources: set[str] = set()
         found: list[Resource] = []
         diagnostics: list[SearchDiagnostic] = []
+        excluded: dict[object, bool] = {}
+        received = 0
+        incomplete = False
+
+        def finish() -> tuple[Resource, ...] | ProviderSearchResults:
+            return search_results(
+                found,
+                [
+                    *diagnostics,
+                    *format_exclusions(self.adapter_type, excluded.values()),
+                ],
+            )
+
         for stage in stages:
             offsets = [0] * len(stage)
             active = [True] * len(stage)
@@ -296,6 +314,7 @@ class GeospatialJpAdapter(ProviderAdapter):
                         raise ProviderResponseError(
                             "G Spatial page is empty before its count"
                         )
+                    received += max(len(packages), count)
                     offsets[index] += len(packages)
                     active[index] = offsets[index] < count
                     for package in packages:
@@ -333,7 +352,12 @@ class GeospatialJpAdapter(ProviderAdapter):
                     safe_package = filtered_resource_package(package, resources)
                     for resource in resources:
                         item = self._ckan.search_resource_result(
-                            safe_package, resource, endpoint, query, diagnostics
+                            safe_package,
+                            resource,
+                            endpoint,
+                            query,
+                            diagnostics,
+                            excluded,
                         )
                         if item is None:
                             continue
@@ -366,7 +390,12 @@ class GeospatialJpAdapter(ProviderAdapter):
                             continue
                         found.append(item)
                         if query.limit is not None and len(found) == query.limit:
-                            return search_results(found, diagnostics)
+                            return finish()
                 if query.limit is None:
+                    incomplete = incomplete or any(active)
                     break
-        return search_results(found, diagnostics)
+        if not received:
+            diagnostics.append(empty_response(self.adapter_type))
+        if incomplete:
+            diagnostics.append(first_page_only(self.adapter_type))
+        return finish()
