@@ -28,6 +28,7 @@ def test_builtin_sources_are_loaded_from_the_repository_catalog() -> None:
         "jaxa-gsmap-preview",
         "jaxa-aw3d-preview",
         "jaxa-hrlulc-preview",
+        "ksj",
     )
     catalog_entries = load_source_catalog()
     assert tuple(entry.provider for entry in catalog_entries) == definitions
@@ -41,6 +42,7 @@ def test_builtin_sources_are_loaded_from_the_repository_catalog() -> None:
         "JAXA_GSMAP_PREVIEW",
         "JAXA_AW3D_PREVIEW",
         "JAXA_HRLULC_PREVIEW",
+        "KSJ",
     )
     assert definitions == BUILTIN.providers
     assert all(isinstance(definition, Provider) for definition in BUILTIN.providers)

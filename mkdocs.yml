@@ -35,6 +35,7 @@ nav:
               - ODPT: api/adapters/odpt.md
               - OGC API Features: api/adapters/ogc-features.md
               - PLATEAU: api/adapters/plateau.md
+              - 国土数値情報: api/adapters/ksj.md
               - 国交DPF: api/adapters/mlit-dpf.md
               - 横断CKAN検索: api/adapters/search-ckan-jp.md
               - STAC: api/adapters/stac.md

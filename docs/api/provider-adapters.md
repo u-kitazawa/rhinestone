@@ -23,6 +23,7 @@ Provider Adapter は provider 固有の `Reference` と公式 API、またはリ
 | [ODPT](adapters/odpt.md) | `odpt` | ODPT v4 |
 | [OGC API Features](adapters/ogc-features.md) | `ogc-features` | OGC API Features 1.0 |
 | [PLATEAU](adapters/plateau.md) | `plateau` | G 空間情報センター CKAN |
+| [国土数値情報](adapters/ksj.md) | `ksj` | 公式ページから生成した同梱の配布一覧 |
 | [国交DPF](adapters/mlit-dpf.md) | `mlit-dpf` | 国土交通データプラットフォーム GraphQL API |
 | [横断CKAN検索](adapters/search-ckan-jp.md) | `search-ckan-jp` | search.ckan.jp Backend API |
 | [STAC](adapters/stac.md) | `stac` | STAC API 1.0、静的STAC Catalog、組み込みJAXA GSMaPプレビュー |
