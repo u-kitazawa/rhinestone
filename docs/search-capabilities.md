@@ -59,6 +59,7 @@ URIの拡張子やraw metadataを調べて形式を補完したり、検索中�
 
 検索しない Direct、基盤地図情報、ODPT などの Adapter はこの表の対象外です。Provider が条件を
 受け取れないときは、`SearchResults.diagnostics`に条件名と理由を残し、対応する条件だけで
-検索します。対応する条件が一つもないProviderや、必須条件が不足するProviderはスキップします。
+検索します。ただし`providers`を指定しない検索では、`text`、`area`、`bbox`のいずれかを適用できない
+Providerはスキップします。対応する条件が一つもないProviderや、必須条件が不足するProviderもスキップします。
 `format`はCoordinator側でも適用できるため、形式条件だけでも検索できますが、
 search.ckan.jpの必須`text`条件は省略できません。

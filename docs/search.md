@@ -267,9 +267,17 @@ iteration順は変わりません。Provider固有のrankingを扱う場合は�
 
 ## 検索条件
 
-各Providerは対応する条件だけを受け取ります。例えば`text`に対応するCKANと`bbox`に対応するSTACを構成している場合、両方を指定しても検索全体は失敗せず、各Providerへ理解できる条件だけが渡されます。
+各Providerは対応する条件だけを受け取ります。例えば`text`に対応するCKANと`bbox`に対応するSTACを構成している場合、両方を指定しても検索全体は失敗しません。
 
 STAC検索では、`data` roleのassetをそれぞれ別Resourceへ展開します。対象assetがないItemは`detail="missing_data_asset"`、ID・collection・properties・assets・配信metadataが不正なItemは`detail="invalid_item"`としてスキップします。CKANとG空間情報センターの検索では必須のresource IDが欠けたitemを、G空間情報センターではDataset IDが欠けたDatasetも、OGC Features検索ではID欠損や不正なpropertiesを持つFeatureを、他の正常な結果を失わせずにスキップします。CKANの空文字・型不正・資格情報埋め込みなど不正なResource URLは`detail="invalid_resource_url"`として項目単位で隔離し、同じDatasetの正常なResourceへ保持されるraw metadataでは拒否URLを`[redacted]`へ置換します。`SearchResults.diagnostics`の`reason="item_skipped"`、`resource_identifier`、`detail`から対象Itemと理由を確認できます。識別子自体が欠けている場合、`resource_identifier`は`None`になり、`detail`が安定した理由コードを示します。
+
+`providers`を指定しない検索では、`text`、`area`、`bbox`のいずれかを適用できないProviderは
+検索しません。例えば`text`を受け取らないSTACは本文指定の検索から、`bbox`を受け取らない
+CKANやsearch.ckan.jpはbbox指定の検索から外れます。診断は`reason="unsupported"`、
+`detail="not_searched"`です。条件が無視されると承知のうえで候補が必要な場合は、
+`providers`にそのProviderを指定します。この場合は対応する条件だけを渡し、
+`detail`のない`unsupported`診断を残します。`time`の未対応だけでは除外しません。
+`area`をbboxや本文へ投影できるProviderは、適用できたものとして扱います。
 
 適用されなかった条件は`results.diagnostics`で確認できます。
 

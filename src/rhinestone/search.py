@@ -32,6 +32,9 @@ from .models import (
 )
 from .representations import Format, canonical_format
 
+# Ignoring one of these returns candidates unrelated to what was asked for.
+_ESSENTIAL_CONDITIONS = frozenset({"area", "bbox", "text"})
+
 
 def _result_formats(result: Resource) -> frozenset[Format]:
     """Return formats declared for the selected resource only."""
@@ -161,7 +164,9 @@ class SearchCoordinator:
     def search(self, query: SearchQuery) -> SearchResults:
         """Search capable adapters and isolate expected provider failures.
 
-        Each source receives only the conditions it declares. Unsupported or
+        Each source receives only the conditions it declares. Without an explicit
+        ``providers`` selection, a source that cannot apply ``text``, ``area``,
+        or ``bbox`` is not searched. Unsupported or
         missing required conditions become diagnostics; metadata and response
         failures affect only the failing source. Unexpected programming errors
         continue to propagate.
@@ -267,6 +272,10 @@ class SearchCoordinator:
         missing_required_conditions = (
             required_conditions - projected_query.supplied_conditions
         )
+        # Naming a Provider opts in to its results despite ignored conditions.
+        excluded_by_default = query.providers is None and bool(
+            unsupported_conditions & _ESSENTIAL_CONDITIONS
+        )
         if unsupported_conditions or missing_required_conditions:
             diagnostics.append(
                 SearchDiagnostic(
@@ -278,9 +287,10 @@ class SearchCoordinator:
                         else "unsupported"
                     ),
                     missing_conditions=missing_required_conditions,
+                    detail="not_searched" if excluded_by_default else None,
                 )
             )
-        if missing_required_conditions:
+        if missing_required_conditions or excluded_by_default:
             return SearchResults.from_grouped(grouped_results, diagnostics)
         if (
             query.supplied_conditions

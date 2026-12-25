@@ -105,7 +105,9 @@ def test_unsupported_search_condition_is_reported_and_projected() -> None:
     """非対応条件を診断可能にし、対応条件だけをproviderへ渡すために必要である。"""
     searchable = SearchableAdapter()
     coordinator = SearchCoordinator((searchable,))
-    query = SearchQuery(text="river", bbox=(139.0, 35.0, 140.0, 36.0))
+    query = SearchQuery(
+        text="river", bbox=(139.0, 35.0, 140.0, 36.0), providers=["searchable"]
+    )
 
     results = coordinator.search(query)
 
