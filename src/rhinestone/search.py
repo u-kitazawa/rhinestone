@@ -30,7 +30,7 @@ from .models import (
     SearchExecution,
     SearchQuery,
 )
-from .representations import Format, canonical_format
+from .representations import Format, FormatPreset, canonical_format
 
 # Ignoring one of these returns candidates unrelated to what was asked for.
 _ESSENTIAL_CONDITIONS = frozenset({"area", "bbox", "text"})
@@ -162,6 +162,50 @@ class SearchCoordinator:
         self._knowledge = knowledge
 
     def search(self, query: SearchQuery) -> SearchResults:
+        """Search, offering CSV when a GIS format search finds nothing.
+
+        Many point locations are published only as CSV. When ``format`` names
+        ``FormatPreset.PYOGRIO`` and no source returns a candidate, the same
+        conditions are searched once more for CSV. Such results keep
+        ``format="csv"`` and their sources report ``format_fallback``.
+        """
+        found = self._search_sources(query)
+        if (
+            found
+            or not found.executions
+            or query.limit == 0
+            or FormatPreset.PYOGRIO not in (query.format or ())
+            or Format.CSV in query.expanded_formats
+            # The caller opted into stopping early on the catalog's format counts.
+            or any(d.detail == "no_matching_format_facet" for d in found.diagnostics)
+        ):
+            return found
+        tables = self._search_sources(replace(query, format=(Format.CSV,)))
+        if not tables:
+            return found
+        elapsed = {item.source_id: item.elapsed_ms for item in found.executions}
+        return SearchResults.from_grouped(
+            dict(tables.items()),
+            (
+                *tables.diagnostics,
+                *(
+                    SearchDiagnostic(
+                        source_id=source_id,
+                        skipped_conditions=frozenset(),
+                        reason="format_fallback",
+                        detail="csv",
+                    )
+                    for source_id, results in tables.items()
+                    if results
+                ),
+            ),
+            (
+                replace(item, elapsed_ms=item.elapsed_ms + elapsed[item.source_id])
+                for item in tables.executions
+            ),
+        )
+
+    def _search_sources(self, query: SearchQuery) -> SearchResults:
         """Search capable adapters and isolate expected provider failures.
 
         Each source receives only the conditions it declares. Without an explicit

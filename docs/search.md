@@ -305,6 +305,7 @@ for diagnostic in results.diagnostics:
 | `format_excluded` / `format_mismatch` | `excluded_count`件の配布が指定と異なる形式を宣言していた | `format`を広げるか省略する |
 | `format_excluded` / `unverified_format` | `excluded_count`件の配布は形式が未確認（形式の宣言なし、`zip`、`url`） | `format`を省略し、`resource.formats`と配布元を確認する |
 | `unsupported` / `missing_required` | 条件がProviderへ適用されなかった | `skipped_conditions` / `missing_conditions`を確認する |
+| `format_fallback` / `csv` | `FormatPreset.PYOGRIO`の検索が全提供元で0件だったため、そのProviderはCSVを返した | `resource.format`を確認する。CSVに位置があるとは限らず、地図にするには座標列を指定する |
 | `partial_search` | 取得範囲の一部しか確認していない | `limit`を指定するか、`detail`に応じて条件を変える |
 | `provider_failure` | Providerの取得・解釈に失敗した | 時間をおいて再試行するか、Credentialを確認する |
 
