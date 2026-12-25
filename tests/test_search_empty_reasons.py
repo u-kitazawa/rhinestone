@@ -124,3 +124,51 @@ def test_coordinator_post_filter_counts_exclusions() -> None:
 def test_excluded_count_is_validated(value: Any) -> None:
     with pytest.raises(ConfigValidationError):
         SearchDiagnostic("source", frozenset(), excluded_count=value)
+
+
+class TableProvider:
+    source_id = "local"
+    searchable = True
+    search_conditions = frozenset({"text", "format", "limit"})
+    required_search_conditions = frozenset[str]()
+    area_text_fallback = False
+
+    def __init__(self, *formats: str) -> None:
+        self._adapter = adapters(transport([dataset(*formats)]))[0]
+
+    def search(self, query: SearchQuery):
+        return self._adapter.search(query)
+
+    def load(self, reference: Any):
+        raise AssertionError
+
+
+def coordinate(formats: tuple[str, ...], requested: Any) -> Any:
+    return SearchCoordinator((TableProvider(*formats),)).search(
+        SearchQuery(text="行政区域", format=(requested,), limit=10)
+    )
+
+
+def test_gis_search_without_candidates_offers_csv() -> None:
+    results = coordinate(("CSV", "PDF"), FormatPreset.PYOGRIO)
+
+    assert [item.format for item in results] == ["csv"]
+    assert ("format_fallback", "csv", None) in reasons(results)
+    assert [item.result_count for item in results.executions] == [1]
+
+
+@pytest.mark.parametrize(
+    ("formats", "requested", "expected"),
+    [
+        (("CSV", "GeoJSON"), FormatPreset.PYOGRIO, ["geojson"]),
+        (("CSV",), Format.GEOJSON, []),
+        (("PDF",), FormatPreset.PYOGRIO, []),
+    ],
+)
+def test_csv_is_not_substituted_otherwise(
+    formats: tuple[str, ...], requested: Any, expected: list[str]
+) -> None:
+    results = coordinate(formats, requested)
+
+    assert [item.format for item in results] == expected
+    assert "format_fallback" not in [reason for reason, _, _ in reasons(results)]

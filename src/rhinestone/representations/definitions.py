@@ -11,6 +11,7 @@ FORMAT_ALIASES: Mapping[str, str] = MappingProxyType(
     {
         "geopackage": "gpkg",
         "gtiff": "geotiff",
+        "shape": "shapefile",
         "shp": "shapefile",
         "tiff": "geotiff",
     }

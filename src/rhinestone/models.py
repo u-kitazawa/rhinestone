@@ -697,7 +697,7 @@ class SearchDiagnostic:
 
     ``reason`` is normally ``unsupported``, ``missing_required``,
     ``area_resolution_failed``, ``provider_failure``, ``partial_search``, ``item_skipped``,
-    ``format_excluded``, or ``empty_response``.
+    ``format_excluded``, ``format_fallback``, or ``empty_response``.
     For provider failures, ``failure_type`` distinguishes metadata retrieval,
     response interpretation, and unavailable credentials without exposing raw
     exceptions in search results. Item-scoped diagnostics identify the skipped

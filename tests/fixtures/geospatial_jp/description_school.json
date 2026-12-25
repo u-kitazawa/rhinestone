@@ -1,0 +1,42 @@
+{
+  "success": true,
+  "result": {
+    "count": 1,
+    "results": [
+      {
+        "id": "8a1f5eb3-dca4-4ba5-8d84-cf6a31a56bff",
+        "name": "ksj-p29-01",
+        "title": "国土数値情報（学校）ー北海道",
+        "area": "北海道",
+        "tags": [
+          {
+            "name": "デジタルシティ"
+          },
+          {
+            "name": "北海道"
+          },
+          {
+            "name": "国交DPF"
+          },
+          {
+            "name": "国土数値情報"
+          },
+          {
+            "name": "平成30年北海道胆振東部地震"
+          }
+        ],
+        "license_id": "ol",
+        "notes": "学校教育法に基づく全国の小学校，中学校，中等教育学校，高等学校，高等専門学校，短期大学，大学及び特別支援学校",
+        "resources": [
+          {
+            "id": "1a6f4420-2f9a-4f7c-9043-52b7cca64df9",
+            "name": "学校（北海道）",
+            "format": "GeoJSON",
+            "url": "https://www.geospatial.jp/ckan/dataset/8a1f5eb3-dca4-4ba5-8d84-cf6a31a56bff/resource/1a6f4420-2f9a-4f7c-9043-52b7cca64df9/download/p29-13_01.geojson",
+            "description": "学校教育法に基づく全国の小学校，中学校，中等教育学校，高等学校，高等専門学校，短期大学，大学及び特別支援学校"
+          }
+        ]
+      }
+    ]
+  }
+}

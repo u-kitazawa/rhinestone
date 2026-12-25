@@ -139,7 +139,11 @@ MLIT DPF は文字列を公式 API へそのまま渡すため、AND、完全一
 仕様に従います。STAC と OGC API Features は現在 `text` を受け取りません。
 
 G空間情報センターの専用Adapterでは、本文の空白区切りの各語をタイトル全体（title_string）・タグで
-部分一致検索し、語同士を明示的ANDで結びます。「川」は「河川」にも一致します。地域指定時はAPI側のarea・tags条件で、指定地域から含有する
+部分一致検索し、語同士を明示的ANDで結びます。「川」は「河川」にも一致します。通常検索で形式照合後の件数が不足する場合には、
+Dataset説明・配布説明を対象に加え、通常一致を除外する補完検索を行います（`limit=None` は両方の先頭page）。
+通常結果を優先し、補完経路は `provenance.query_parameters` で区別できます。補完結果は内容確認済みではありません。
+有限の `limit`・単一語・地域指定では、補完地域条件を一つにまとめ、全Datasetが先頭pageに収まる場合に応答を再利用します。
+各検索経路ではAPI側のarea・tags条件で、指定地域から含有する
 都道府県・地方・全国へ段階的に検索します。各段階で本文＋地域名のAPI検索も併用し、
 返されたarea・タグで地域一致を照合します。地域無指定の通常検索を混ぜません。
 地域metadataによる優先順とDatasetを巡回するResource展開は、このProvider内に限定します。
@@ -301,6 +305,7 @@ for diagnostic in results.diagnostics:
 | `format_excluded` / `format_mismatch` | `excluded_count`件の配布が指定と異なる形式を宣言していた | `format`を広げるか省略する |
 | `format_excluded` / `unverified_format` | `excluded_count`件の配布は形式が未確認（形式の宣言なし、`zip`、`url`） | `format`を省略し、`resource.formats`と配布元を確認する |
 | `unsupported` / `missing_required` | 条件がProviderへ適用されなかった | `skipped_conditions` / `missing_conditions`を確認する |
+| `format_fallback` / `csv` | `FormatPreset.PYOGRIO`の検索が全提供元で0件だったため、そのProviderはCSVを返した | `resource.format`を確認する。CSVに位置があるとは限らず、地図にするには座標列を指定する |
 | `partial_search` | 取得範囲の一部しか確認していない | `limit`を指定するか、`detail`に応じて条件を変える |
 | `provider_failure` | Providerの取得・解釈に失敗した | 時間をおいて再試行するか、Credentialを確認する |
 

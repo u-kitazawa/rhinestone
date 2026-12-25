@@ -22,12 +22,27 @@ from pathlib import Path
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
+from rhinestone.adapters.knowledge._japan_administrative_areas import (
+    JAPAN_ADMINISTRATIVE_AREAS,
+)
+
 INDEX_PAGE = "https://nlftp.mlit.go.jp/ksj/index.html"
 OUTPUT = Path(__file__).parents[1] / "src/rhinestone/catalogs/ksj_index.json.gz"
 _DOWNLOAD = re.compile(r"DownLd\('[^']*',\s*'([^']*)',\s*'([^']*)'")
 _ERAS = {"昭和": 1925, "平成": 1988, "令和": 2018}
 _INTERVAL = 0.3
 _MAX_LAYERS = 10
+# Zoning ZIPs hold one GeoJSON per municipality, under Japanese directory names.
+_MUNICIPAL = re.compile(r"A29-\d{2}_(\d{5})\.geojson$")
+_MUNICIPALITIES = {
+    area.code[:5]: area.canonical_name for area in JAPAN_ADMINISTRATIVE_AREAS
+}
+
+
+def _layer(member: str) -> str:
+    """Name a layer by its municipality when the file name carries its code."""
+    match = _MUNICIPAL.search(member)
+    return (match and _MUNICIPALITIES.get(match.group(1))) or Path(member).stem
 
 
 class _Page(HTMLParser):
@@ -147,7 +162,11 @@ def _members(url: str) -> list[list[str]]:
     time, so they are left undeclared.
     """
     with zipfile.ZipFile(_Tail(url)) as archive:
-        names = [name for name in archive.namelist() if name.isascii()]
+        listed = archive.namelist()
+    municipal = [name for name in listed if _MUNICIPAL.search(name)]
+    if municipal:
+        return [["geojson", name] for name in sorted(municipal)]
+    names = [name for name in listed if name.isascii()]
     for suffix, format_name in ((".shp", "shapefile"), (".geojson", "geojson")):
         found = [name for name in names if name.lower().endswith(suffix)]
         if found:
@@ -227,7 +246,7 @@ def build(cache: Path) -> dict[str, object]:
         members = inspected[uri]
         for format_name, member in members:
             # A layer name is only needed to tell siblings apart.
-            layer = Path(member).stem if len(members) > 1 else None
+            layer = _layer(member) if len(members) > 1 else None
             layered.append([*entry[:5], format_name, member, layer])
         if number % 100 == 0 or number == len(newest):
             inspected_path.write_text(json.dumps(inspected))

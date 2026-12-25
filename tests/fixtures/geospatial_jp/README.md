@@ -24,3 +24,14 @@ G空間情報センターの実応答ではありません。取得日はあり�
 それぞれ `success=true, count=1` と確認されました。`name:shimane*` は0件でした。
 fixtureのpackageは観測済みmetadataですが、package_searchの応答外枠はテスト用です。
 OR・ANDの組合せや記号のエスケープを実APIで検証した応答ではありません。
+
+## description_school.json
+
+2026-12-23にG空間の公開 `package_search` で取得した北海道の学校Datasetの必要項目の抜粋です。
+`fq=(area:"北海道" OR tags:"北海道" OR area:北海道_* OR tags:北海道_*)` を固定し、
+`q=(title_string:*小学校* OR tags:*小学校*)` は0件、
+`q=(title_string:*小学校* OR tags:*小学校* OR notes:*小学校* OR res_description:*小学校*) AND NOT ((title_string:*小学校* OR tags:*小学校*))`
+は1件でした。`学校` で同じ比較をした場合、該当Datasetは通常検索1件に含まれ、補完検索2件には含まれませんでした。
+地域関係、配信ID、宣言形式、説明文を保持し、不要な連絡先や管理項目は含めていません。
+テストは地域・検索経路・形式の契約を合成clientで再現します。実際の地物の検証については
+[#307](https://github.com/u-kitazawa/rhinestone/issues/307) を参照してください。

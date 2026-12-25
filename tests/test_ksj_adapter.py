@@ -176,3 +176,48 @@ def test_layers_of_one_archive_are_separate_resources() -> None:
     station = source.load(results[1].reference)
     assert station.access_plan is not None
     assert station.access_plan.options["entry_point"] == "Station.shp"
+
+
+@pytest.mark.parametrize(
+    ("code", "term"),
+    [
+        ("A27-2023", "学区"),
+        ("A32-2023", "通学区域"),
+        ("P14-2023", "保育所"),
+        ("P20", "避難所"),
+        ("S12-2024", "鉄道駅"),
+    ],
+)
+def test_everyday_word_finds_the_dataset_that_covers_it(code: str, term: str) -> None:
+    datasets = {code: {"title": "データ", "page": "p", "terms": None}}
+    files = (_file(code, "全国", 2023, "x", "shapefile"),)
+    source = KsjAdapter(_ENDPOINT, ksj_module.KsjIndex("x", datasets, files))
+
+    assert len(source.search(SearchQuery(text=term))) == 1
+
+
+def test_station_word_skips_railway_track_layers() -> None:
+    datasets = {"N02-2025": {"title": "鉄道データ", "page": "p", "terms": None}}
+    files = tuple(
+        _file("N02-2025", "全国", 2023, "N02-23", "shapefile", layer)
+        for layer in ("RailroadSection", "Station")
+    )
+    source = KsjAdapter(_ENDPOINT, ksj_module.KsjIndex("x", datasets, files))
+
+    (station,) = source.search(SearchQuery(text="鉄道駅"))
+
+    assert station.title.endswith("Station")
+
+
+def test_municipal_layers_are_limited_to_the_requested_municipality() -> None:
+    datasets = {"A29-2019": {"title": "用途地域データ", "page": "p", "terms": None}}
+    files = tuple(
+        _file("A29-2019", "愛知", 2019, "A29-19_23", "geojson", layer)
+        for layer in ("愛知県名古屋市", "愛知県豊橋市")
+    )
+    source = KsjAdapter(_ENDPOINT, ksj_module.KsjIndex("x", datasets, files))
+
+    (nagoya,) = source.search(SearchQuery(text="用途地域", area="愛知県名古屋市"))
+
+    assert nagoya.title.endswith("愛知県名古屋市")
+    assert len(source.search(SearchQuery(text="用途地域", area="愛知県"))) == 2
