@@ -8,8 +8,7 @@
 
 ## 作業キュー
 
-- 自律的に作業する場合は、GitHub Issuesのキューを[エージェント開発の運用](docs/agent-workflow.md)に従って扱う。`queue:ready` のないIssueに着手せず、担当の取得と解放は `python scripts/agent_queue.py` で行う。
-- 所有者から直接依頼された作業は、その依頼を優先する。
+- 定期実行や自律開発では、[issue-queue skill](.agents/skills/issue-queue/SKILL.md)に従ってGitHub Issuesを扱う。所有者から直接依頼された作業は、その依頼を優先する。
 
 ## 開発コマンド
 

@@ -21,7 +21,6 @@ nav:
       - Runtime の導入ガイド: runtimes.md
       - API安定性とリリース運用: release-policy.md
       - ブランチ運用方針: branch-policy.md
-      - エージェント開発の運用: agent-workflow.md
       - 外部ライブラリ依存方針: dependency-policy.md
       - APIリファレンス:
           - 概要: api.md
