@@ -93,6 +93,7 @@ CIはContributorのブランチを自動修正・commit・pushしません。Ruf
 ## Issueから作業を始める
 
 機能追加や設計変更を行う場合は、まず既存のIssueを確認してください。
+CodexとClaude Codeが共有する作業キューは[エージェント開発の運用](docs/agent-workflow.md)を参照してください。
 
 1. 既存Issueに同じ目的の議論がないか確認する。
 2. 新しい変更の場合はIssueを作成し、目的、背景、対象範囲、想定するAPIや挙動を記載する。
