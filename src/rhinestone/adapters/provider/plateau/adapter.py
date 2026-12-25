@@ -22,6 +22,7 @@ from ....resolution import resource_from_delivery
 from ....security import DestinationPolicy
 from ...knowledge import KnowledgeAdapterRegistry, KnowledgePort
 from .._ckan import CkanClient, package_search_params
+from .._ckan_resources import declared_license
 from .._knowledge import entry_point, resolve_knowledge, string
 from ..base import JsonTransport, ProviderAdapter
 
@@ -131,7 +132,7 @@ class PlateauAdapter(ProviderAdapter):
             title=cast(str | None, package.get("title")),
             description=cast(str | None, package.get("notes")),
             publisher=self.adapter_type,
-            license=cast(str | None, package.get("license_title")),
+            license=declared_license(package),
             raw={**raw, "knowledge": knowledge},
         )
         provenance = Provenance(

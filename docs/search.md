@@ -203,6 +203,14 @@ from rhinestone.models import SearchQuery
 results = app.search(SearchQuery(bbox=(139.5, 35.5, 140.0, 36.0), limit=10))
 ```
 
+## ライセンス
+
+CKAN系の検索（汎用CKAN、G空間情報センター、PLATEAU、search.ckan.jp）の`metadata.license`は、
+Datasetの`license_title`を独自ライセンス名も含めてそのまま保持し、ない場合は`license_id`を使います。
+`notspecified`や空文字からは何も推測せず`None`にします。ライセンス名で検索結果を除外しません。
+`license_url`などの参照情報は`metadata.raw`で確認してください。`None`は利用条件がないことを
+意味しないため、配布元を確認してください。
+
 ## Resourceを選んで開く
 
 ```python

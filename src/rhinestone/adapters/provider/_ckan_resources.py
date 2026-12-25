@@ -65,3 +65,18 @@ def filtered_resource_package(
     if isinstance(original, list) and len(cast(list[Any], original)) != len(resources):
         return {**package, "resources": list(resources)}
     return package
+
+
+def declared_license(package: JsonObject) -> str | None:
+    """Return the license name the dataset declares, else its identifier.
+
+    Custom names are kept verbatim. CKAN's ``notspecified`` placeholder and
+    blank values are not licenses, so nothing is inferred from them.
+    """
+    for key in ("license_title", "license_id"):
+        value = package.get(key)
+        if isinstance(value, str) and value.strip():
+            if key == "license_id" and value == "notspecified":
+                return None
+            return value
+    return None
