@@ -26,10 +26,12 @@ def test_spatial_ckan_sends_bbox_with_text_and_limit() -> None:
     assert adapter.search_conditions == frozenset({"text", "bbox", "format", "limit"})
     assert adapter.area_text_fallback is False
     assert (
-        adapter.search(
-            SearchQuery(text="river", bbox=(139.0, 35.0, 140.0, 36.0), limit=2)
+        list(
+            adapter.search(
+                SearchQuery(text="river", bbox=(139.0, 35.0, 140.0, 36.0), limit=2)
+            )
         )
-        == ()
+        == []
     )
     assert calls == [
         (
@@ -64,7 +66,7 @@ def test_spatial_ckan_projects_area_to_bbox(monkeypatch: pytest.MonkeyPatch) -> 
     )
     results = app.search(text="river", area="神奈川県", limit=1)
 
-    assert results.diagnostics == ()
+    assert [d.reason for d in results.diagnostics] == ["empty_response"]
     assert calls == [
         {
             "q": "river",

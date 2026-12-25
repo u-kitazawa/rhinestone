@@ -12,6 +12,7 @@ from ._adapter_contracts import (
     SearchParticipant,
     is_searchable_provider,
 )
+from ._search_diagnostics import format_exclusions, is_unverified_format
 from .adapters.knowledge import AreaKnowledgeAdapter
 from .adapters.knowledge.models import AdministrativeArea
 from .errors import (
@@ -297,10 +298,18 @@ class SearchCoordinator:
             if isinstance(adapter_results, ProviderSearchResults):
                 diagnostics.extend(adapter_results.diagnostics)
             if query.format is not None and not native_format_search:
+                excluded = {
+                    index: is_unverified_format(result.formats)
+                    for index, result in enumerate(provider_results)
+                    if not _matches_format(result, query)
+                }
+                diagnostics.extend(
+                    format_exclusions(adapter.source_id, excluded.values())
+                )
                 provider_results = tuple(
                     result
-                    for result in provider_results
-                    if _matches_format(result, query)
+                    for index, result in enumerate(provider_results)
+                    if index not in excluded
                 )
                 if query.limit is not None:
                     provider_results = provider_results[: query.limit]

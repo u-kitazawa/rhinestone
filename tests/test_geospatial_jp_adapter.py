@@ -215,7 +215,7 @@ def test_text_uses_literal_substrings_and_without_operator_injection(
     text: str | None, expected: str
 ) -> None:
     client = Client([])
-    assert adapter(client).search(SearchQuery(text=text)) == ()
+    assert list(adapter(client).search(SearchQuery(text=text))) == []
     assert client.calls[0]["q"] == expected
 
 
@@ -377,7 +377,7 @@ def test_public_area_search_resolves_alias_keeps_text_and_resolves_resource(
     results = app.search(
         text="河川", area="Kanagawa", format=(Format.GEOJSON,), limit=3
     )
-    assert results.diagnostics == ()
+    assert [d.reason for d in results.diagnostics] == ["format_excluded"]
     assert ids(results["geospatial-jp"]) == ["local-0", "municipal-0", "local-2"]
     resource = app.load(results["geospatial-jp"][0])
     assert resource.uri == "https://files.example/local-0"
@@ -469,7 +469,8 @@ def test_none_limit_reads_first_page_of_each_area_tier_and_deduplicates() -> Non
 def test_no_regional_candidates_returns_empty_without_unrestricted_search() -> None:
     client = Client([package("other", "静岡県")])
     assert (
-        adapter(client).search(SearchQuery(text="河川", area="島根県", limit=20)) == ()
+        list(adapter(client).search(SearchQuery(text="河川", area="島根県", limit=20)))
+        == []
     )
     assert len(client.calls) == 6
     assert all("fq" in call or " AND " in call["q"] for call in client.calls)

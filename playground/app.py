@@ -71,6 +71,7 @@ def diagnostic_rows(results):
             "不足条件": ", ".join(sorted(item.missing_conditions)),
             "失敗分類": item.failure_type or "",
             "詳細": item.detail or "",
+            "除外件数": item.excluded_count,
         }
         for item in results.diagnostics
     ]
