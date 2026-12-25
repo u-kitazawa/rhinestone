@@ -25,6 +25,7 @@ from ....resolution import resource_from_delivery
 from ....security import DestinationPolicy
 from ...knowledge._japan_administrative_areas import JAPAN_ADMINISTRATIVE_AREAS
 from .._ckan_resources import (
+    declared_license,
     filtered_resource_package,
     package_objects,
     resource_objects,
@@ -216,7 +217,7 @@ class SearchCkanJpAdapter(ProviderAdapter):
             return ()
         description = optional_string(package.get("notes"))
         publisher = organization_title(package.get("organization"))
-        license_name = optional_string(package.get("license_title"))
+        license_name = declared_license(package)
         site_url = optional_string(package.get("xckan_site_url"))
         resources = resource_objects(
             package.get("resources"), self.adapter_type, diagnostics

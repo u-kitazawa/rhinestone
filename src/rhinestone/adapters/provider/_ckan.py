@@ -22,6 +22,7 @@ from ...representations import (
 )
 from ...resolution import resource_from_delivery
 from ._ckan_resources import (
+    declared_license,
     filtered_resource_package,
     package_objects,
     resource_objects,
@@ -89,7 +90,7 @@ class CkanClient:
             title=_optional_string(package.get("title")),
             description=_optional_string(package.get("notes")),
             publisher=_optional_string(publisher),
-            license=_optional_string(package.get("license_title")),
+            license=declared_license(package),
             raw=package,
         )
         provenance = Provenance(
@@ -252,6 +253,7 @@ class CkanClient:
         metadata = Metadata(
             title=_optional_string(package.get("title")) or resource_id,
             description=_optional_string(package.get("notes")),
+            license=declared_license(package),
             raw=package,
         )
         provenance = Provenance(
