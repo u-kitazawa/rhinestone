@@ -396,6 +396,21 @@ def range_transport(transport, url, *, isolate):
         os.waitpid(pid, 0)
 
 
+def member_name(info):
+    """Return a ZIP member name, recovering names stored without the UTF-8 flag."""
+    if info.flag_bits & 0x800:
+        return info.filename
+    # zipfile decodes these as CP437. Japanese archives hold CP932 (or UTF-8), and
+    # CP932 characters such as 表 end in the byte for a backslash.
+    raw = info.orig_filename.split("\0")[0].encode("cp437")
+    for encoding in ("utf-8", "cp932"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return info.filename
+
+
 def unpack_zip(data, root):
     paths = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -407,14 +422,15 @@ def unpack_zip(data, root):
             raise PreviewError("ZIPの展開容量64MiBまたは256項目の上限です。")
         seen = set()
         for info in entries:
-            path = PurePosixPath(info.filename)
+            name = member_name(info)
+            path = PurePosixPath(name)
             mode = (info.external_attr >> 16) & 0o170000
             if (
                 not path.parts
                 or path.is_absolute()
                 or ".." in path.parts
-                or "\\" in info.filename
-                or ":" in info.filename
+                or "\\" in name
+                or ":" in name
                 or mode not in {0, stat.S_IFREG, stat.S_IFDIR}
                 or path in seen
             ):
