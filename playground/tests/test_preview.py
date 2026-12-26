@@ -109,6 +109,30 @@ def test_zip_traversal_and_size(tmp_path):
         preview.unpack_zip(data.getvalue(), tmp_path)
 
 
+def legacy_zip(name):
+    """Build a ZIP whose name is raw bytes without the UTF-8 flag."""
+    placeholder = "x" * len(name)
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr(placeholder, "name\nx\n")
+    return data.getvalue().replace(placeholder.encode(), name)
+
+
+@pytest.mark.parametrize("encoding", ["cp932", "utf-8"])
+def test_zip_japanese_names_without_utf8_flag(tmp_path, encoding):
+    # CP932 の「表」は2バイト目がバックスラッシュと同じ値になる。
+    data = legacy_zip("資料/一覧表.csv".encode(encoding))
+    [(path, fmt)] = preview.unpack_zip(data, tmp_path)
+    assert path == tmp_path / "資料" / "一覧表.csv"
+    assert fmt == "csv"
+
+
+@pytest.mark.parametrize("name", ["表\\a.csv", "../表.csv"])
+def test_zip_legacy_names_stay_checked(tmp_path, name):
+    with pytest.raises(preview.PreviewError):
+        preview.unpack_zip(legacy_zip(name.encode("cp932")), tmp_path)
+
+
 def test_geotiff_range():
     with MemoryFile() as file:
         with file.open(
