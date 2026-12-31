@@ -1,13 +1,15 @@
-"""``rhinestone`` command: search the built-in catalog and export AccessPlans."""
+"""``rhinestone`` command: search the built-in catalog and fetch its data."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from typing import Any, cast
 
+from ._cli_data import credentials_from_environment, download, preview
 from .api import Rhinestone, configure
 from .catalogs import BUILTIN
 from .errors import ConfigValidationError, RhinestoneError
@@ -24,7 +26,7 @@ _DEFAULT_LIMIT = 5
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rhinestone",
-        description="日本の公的・地理空間データを検索し、AccessPlanを取り出します。",
+        description="日本の公的・地理空間データを検索し、取得・確認します。",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -54,10 +56,24 @@ def _parser() -> argparse.ArgumentParser:
     search.add_argument("--json", action="store_true", help="JSONで出力する")
 
     plan = commands.add_parser("plan", help="ResourceのAccessPlanをJSONで出力する")
-    plan.add_argument("file", help="search --json の出力かResourceのJSON。-は標準入力")
-    plan.add_argument(
-        "--number", type=int, help="search --json の結果から選ぶ番号（1始まり）"
+    download_command = commands.add_parser("download", help="配布ファイルを保存する")
+    download_command.add_argument(
+        "-o", "--output", help="保存先（既定: URLのファイル名）"
     )
+    download_command.add_argument(
+        "--force", action="store_true", help="既存のファイルを上書きする"
+    )
+    preview_command = commands.add_parser("preview", help="データの先頭を表示する")
+    preview_command.add_argument(
+        "--rows", type=int, default=5, help="表示する行数（既定: %(default)s）"
+    )
+    for command in (plan, download_command, preview_command):
+        command.add_argument(
+            "file", help="search --json の出力かResourceのJSON。-は標準入力"
+        )
+        command.add_argument(
+            "--number", type=int, help="search --json の結果から選ぶ番号（1始まり）"
+        )
 
     commands.add_parser("providers", help="提供元IDを一覧する")
     return parser
@@ -172,11 +188,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             for provider in BUILTIN:
                 print(provider.id)
             return 0
-        app = configure(catalog=BUILTIN)
+        app = configure(
+            catalog=BUILTIN, credentials=credentials_from_environment(os.environ)
+        )
         if args.command == "search":
             _search(app, args)
+            return 0
+        resource = _read_resource(args.file, args.number)
+        if args.command == "plan":
+            _write_json(app.plan(resource).to_dict())
+        elif args.command == "download":
+            path = download(app.plan(resource), args.output, force=args.force)
+            print(_printable(str(path)))
         else:
-            _write_json(app.plan(_read_resource(args.file, args.number)).to_dict())
+            if args.rows < 1:
+                raise ConfigValidationError("--rows は1以上を指定してください")
+            for line in preview(app, resource, args.rows):
+                print(_printable(line.expandtabs()))
     except RhinestoneError as error:
         print(f"rhinestone: {_printable(str(error))}", file=sys.stderr)
         return 1

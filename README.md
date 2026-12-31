@@ -32,7 +32,7 @@ search -> Resource -> open
 
 ## コマンドライン
 
-インストールすると`rhinestone`コマンドで検索とAccessPlanの取り出しができます。
+インストールすると`rhinestone`コマンドで検索、プレビュー、ダウンロードができます。
 
 ```console
 rhinestone search 公園 --provider search-ckan-jp --format geojson
