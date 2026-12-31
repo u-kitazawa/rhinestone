@@ -13,6 +13,7 @@ nav:
           - 概要: tutorials/index.md
           - STAC画像をRasterioで開く: tutorials/stac-rasterio.md
           - CKANのベクター配布物をpyogrioで読む: tutorials/ckan-pyogrio.md
+      - コマンドラインで使う: cli.md
       - データを検索する: search.md
       - 検索能力の対照表: search-capabilities.md
       - Resourceを解決して開く: resolve-and-open.md

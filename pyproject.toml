@@ -27,6 +27,9 @@ dependencies = [
     "pystac-core>=1.15.2,<2",
 ]
 
+[project.scripts]
+rhinestone = "rhinestone.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/u-kitazawa/rhinestone"
 Repository = "https://github.com/u-kitazawa/rhinestone"
