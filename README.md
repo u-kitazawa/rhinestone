@@ -30,6 +30,16 @@ search -> Resource -> open
 実際の公園データの地図と、JSONだけを別Notebookへ渡す体験は
 [Showcase](showcase/README.md)のDiscover → Open → Portableから試せます。
 
+## コマンドライン
+
+インストールすると`rhinestone`コマンドで検索とAccessPlanの取り出しができます。
+
+```console
+rhinestone search 公園 --provider search-ckan-jp --format geojson
+```
+
+詳しくは[コマンドラインで使う](docs/cli.md)を参照してください。
+
 ## Web Playground
 
 Colabなしでブラウザから検索とResource・AccessPlan確認を試せる
